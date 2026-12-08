@@ -35,13 +35,17 @@ test("the Pages build keeps navigation, reloads and shared links under its mount
     await page.keyboard.press("Escape");
     await expect(console).toHaveAttribute("data-surface", "menu");
 
-    await page.goto(new URL("#/deploy?view=configuration", site).href);
-    await expect(page.getByRole("heading", { name: "Configuration", exact: true })).toBeVisible();
+    const newTab = await context.newPage();
+    await newTab.goto(new URL("#/deploy?view=configuration", site).href);
+    const configuration = newTab.getByRole("region", { name: "Configuration", exact: true });
+    await expect(configuration).toBeVisible();
+    await newTab.goto(new URL("#//deploy?view=configuration", site).href);
+    await newTab.reload();
+    await expect(configuration).toBeVisible();
 
     await page.goto(new URL("?workspace=1", site).href);
     const link = page.getByRole("link", { name: "Explore the gateway", exact: true });
     const target = new URL(await link.getAttribute("href"), page.url());
-    const newTab = await context.newPage();
     await newTab.goto(target.href);
     await expect(newTab).toHaveURL(new URL("#/architecture", site).href);
     await expect(newTab.locator(".console-environment")).toHaveAttribute("data-surface", "app");

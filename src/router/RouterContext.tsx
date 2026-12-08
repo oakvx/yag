@@ -30,7 +30,10 @@ export function routeHref(to: string, share = false): string {
 }
 
 export function resolveBrowserLocation(): ParsedLocation {
-  if (window.location.hash.startsWith("#/")) return parseLocation(window.location.hash.slice(1));
+  if (window.location.hash.startsWith("#/")) {
+    // Older XMB share links added an extra slash before the route.
+    return parseLocation(window.location.hash.slice(1).replace(/^\/+/, "/"));
+  }
   const url = new URL(window.location.href);
   const override = url.searchParams.get("route");
   if (override) {
