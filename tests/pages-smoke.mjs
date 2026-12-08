@@ -22,7 +22,7 @@ test("the Pages build keeps navigation, reloads and shared links under its mount
     const console = page.locator(".console-environment");
     await expect(console).toHaveAttribute("data-surface", "menu");
     await page.keyboard.press("Control+k");
-    await page.getByRole("textbox", { name: "Search destinations" }).fill("Architecture");
+    await page.getByRole("textbox", { name: "Search destinations" }).fill("native  ARCHITECTURE");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(new URL("#/architecture", site).href);
     await expect(console).toHaveAttribute("data-surface", "app");
