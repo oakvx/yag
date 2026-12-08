@@ -24,7 +24,7 @@ Your upstream does the inference — YAG owns everything around it:
 [![console](https://img.shields.io/badge/console-React%20·%20TypeScript-3178C6?style=flat-square)](console)
 [![bind](https://img.shields.io/badge/default%20bind-127.0.0.1-success?style=flat-square)](#configuration)
 [![tls](https://img.shields.io/badge/TLS-none-red?style=flat-square)](#security--threat-model)
-![tests](https://img.shields.io/badge/tests-mock%20upstream%20suite-success?style=flat-square)
+[![CI](https://github.com/oakvx/yag/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oakvx/yag/actions/workflows/ci.yml?query=branch%3Amain)
 
 ```sh
 export YAG_API_KEY="$(openssl rand -hex 32)"  # one key — that's the whole config
@@ -53,6 +53,13 @@ cmake -S . -B build && cmake --build build -j && ./build/yag
 
 For a first public candidate, follow the [first-release acceptance procedure](docs/operations/first-release.md). A packaged installer is not proof of real Colibri model compatibility or production security.
 
+## Follow development
+
+- [Open the project site](https://oakvx.github.io/yag/) for architecture, configuration and source guides.
+- [Browse release candidates](https://github.com/oakvx/yag/releases) for versioned Host and Desktop packages.
+- [Track production readiness](https://github.com/oakvx/yag/issues/48) for Colibri qualification, installer signing and recovery work.
+- [Review changes in progress](https://github.com/oakvx/yag/pulls) or [report a problem](https://github.com/oakvx/yag/issues/new).
+
 ## GitHub Actions automation
 
 GitHub Actions now tests Host, Console and Desktop; performs scheduled
@@ -77,8 +84,9 @@ trust. YAG Desktop can also expose a temporary, authenticated localhost API
 for IDEs and other OpenAI-compatible programs. Direct YAG Host API access
 continues to work independently of the Desktop app.
 
-Cloud provider BYOK (Gemini, OpenAI and others) is a future **host-side**
-feature, not part of the initial Desktop client.
+YAG Host supports explicitly configured [OpenAI-compatible cloud providers](docs/operations/cloud-providers.md).
+Operators configure BYOK credentials on the Host. Desktop shows a session confirmation
+when an operator declares that a model uses an external provider.
 
 ## The idea
 

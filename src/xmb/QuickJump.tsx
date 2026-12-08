@@ -66,9 +66,12 @@ export function QuickJump({ workspace = false }: { workspace?: boolean }) {
   }, [workspace]);
 
   const list = useMemo(() => {
-    const s = q.trim().toLowerCase();
-    if (!s) return entries.slice(0, 12);
-    return entries.filter((e) => `${e.title} ${e.sub} ${e.kind}`.toLowerCase().includes(s));
+    const terms = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) return entries.slice(0, 12);
+    return entries.filter((entry) => {
+      const searchable = `${entry.title} ${entry.sub} ${entry.kind} ${entry.code ?? ""}`.toLowerCase();
+      return terms.every((term) => searchable.includes(term));
+    });
   }, [entries, q]);
 
   const go = (e?: Entry) => {
