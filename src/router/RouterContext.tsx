@@ -19,7 +19,9 @@ function parseLocation(input: string): ParsedLocation {
   const clean = url.pathname.replace(/\/+$/, "") || "/";
   return { path: isRoutePath(clean) ? clean : "/", query: Object.fromEntries(url.searchParams) };
 }
-const siteBase = new URL(import.meta.env.BASE_URL, "https://yag.local").pathname.replace(/\/?$/, "/");
+// Single-file builds use a relative Vite base; Pages supplies its mount path separately.
+const configuredBase = import.meta.env.VITE_PUBLIC_BASE || import.meta.env.BASE_URL;
+const siteBase = new URL(configuredBase, "https://yag.local").pathname.replace(/\/?$/, "/");
 
 export function routeHref(to: string, share = false): string {
   if (window.location.protocol === "file:") return `#${to}`;

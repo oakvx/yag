@@ -24,7 +24,7 @@ Your upstream does the inference — YAG owns everything around it:
 [![console](https://img.shields.io/badge/console-React%20·%20TypeScript-3178C6?style=flat-square)](console)
 [![bind](https://img.shields.io/badge/default%20bind-127.0.0.1-success?style=flat-square)](#configuration)
 [![tls](https://img.shields.io/badge/TLS-none-red?style=flat-square)](#security--threat-model)
-![tests](https://img.shields.io/badge/tests-mock%20upstream%20suite-success?style=flat-square)
+[![CI](https://github.com/oakvx/yag/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oakvx/yag/actions/workflows/ci.yml?query=branch%3Amain)
 
 ```sh
 export YAG_API_KEY="$(openssl rand -hex 32)"  # one key — that's the whole config
