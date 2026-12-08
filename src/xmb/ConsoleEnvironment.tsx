@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { useRouter } from "@/router/RouterContext";
+import { routeHref, useRouter } from "@/router/RouterContext";
 import { cn } from "@/utils/cn";
 import { CATEGORIES, itemTarget, locate, type XmbItem } from "./categories";
 import { ConsoleIcon } from "./ConsoleIcons";
@@ -260,12 +260,8 @@ export function ConsoleEnvironment({ children }: { children: ReactNode }) {
   const [copyState, setCopyState] = useState<"idle" | "done" | "failed">("idle");
   const copyTimer = useRef(0);
   useEffect(() => () => window.clearTimeout(copyTimer.current), []);
-  const shareUrl = (item: XmbItem): string => {
-    // The router reads the hash, so "#/path?query" is the shareable form.
-    const base = window.location.href.split("#")[0];
-    const query = item.query ? `?${new URLSearchParams(item.query).toString()}` : "";
-    return `${base}#/${item.to}${query}`;
-  };
+  const shareUrl = (item: XmbItem): string =>
+    new URL(routeHref(itemTarget(item) ?? "/", true), window.location.href).href;
   const copyLink = async (item: XmbItem) => {
     const url = item.href ?? shareUrl(item);
     let ok = false;

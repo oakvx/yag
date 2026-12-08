@@ -19,12 +19,26 @@ function parseLocation(input: string): ParsedLocation {
   const clean = url.pathname.replace(/\/+$/, "") || "/";
   return { path: isRoutePath(clean) ? clean : "/", query: Object.fromEntries(url.searchParams) };
 }
+const siteBase = new URL(import.meta.env.BASE_URL, "https://yag.local").pathname.replace(/\/?$/, "/");
+
+export function routeHref(to: string, share = false): string {
+  if (window.location.protocol === "file:") return `#${to}`;
+  if (share || import.meta.env.VITE_HASH_ROUTING === "1") return `${siteBase}#${to}`;
+  return `${siteBase.slice(0, -1)}${to}`;
+}
+
 export function resolveBrowserLocation(): ParsedLocation {
   if (window.location.hash.startsWith("#/")) return parseLocation(window.location.hash.slice(1));
   const url = new URL(window.location.href);
   const override = url.searchParams.get("route");
-  if (override) { url.pathname = override; url.searchParams.delete("route"); }
-  return parseLocation(url.pathname + url.search);
+  if (override) {
+    url.searchParams.delete("route");
+    return parseLocation(override + url.search);
+  }
+  const path = url.pathname.startsWith(siteBase)
+    ? `/${url.pathname.slice(siteBase.length)}`
+    : url.pathname;
+  return parseLocation(path + url.search);
 }
 function surfaceOf(location: ParsedLocation): Surface {
   return location.path === "/" && !location.query.app && !location.query.view ? "menu" : "app";
@@ -129,17 +143,18 @@ export function RouterProvider({ children }: { children: ReactNode }) {
   const navigate = useCallback((to: string, opts?: { replace?: boolean }) => {
     const next = parseLocation(to);
     const search = new URLSearchParams(next.query).toString();
-    const url = next.path + (search ? `?${search}` : "");
-    const prev = currentRef.current;
-    const prevSurface = surfaceOf(prev);
+    const url = new URL(routeHref(next.path + (search ? `?${search}` : "")), window.location.href);
+    const prevSurface = surfaceOf(resolveBrowserLocation());
     const nextSurface = surfaceOf(next);
     const saved = historyMeta();
     const cursor = prevSurface === "menu" ? menuRef.current : saved?.cursor ?? menuRef.current;
-    const depth = nextSurface === "menu" ? 0 : prevSurface === "menu" ? 1 : (saved?.depth ?? 0) > 0 ? saved!.depth + (opts?.replace ? 0 : 1) : 0;
+    const previousDepth = saved?.depth ?? 0;
+    const depth = nextSurface === "menu" ? 0
+      : opts?.replace ? previousDepth
+      : prevSurface === "menu" || previousDepth > 0 ? previousDepth + 1 : 0;
     const state = { ...window.history.state, yagConsole: { cursor, depth } };
-    if (window.location.protocol === "file:") window.location.hash = `#${url}`;
-    else if (opts?.replace) window.history.replaceState(state, "", url);
-    else if (url !== window.location.pathname + window.location.search) window.history.pushState(state, "", url);
+    if (opts?.replace) window.history.replaceState(state, "", url);
+    else if (url.href !== window.location.href) window.history.pushState(state, "", url);
     transition(next);
   }, [transition]);
   const returnToMenu = useCallback(() => {
@@ -196,8 +211,8 @@ export function RouteLink({ to, onClick, onAfterNavigate, children, ...rest }: R
   const { navigate } = useRouter();
   const handle = (e: MouseEvent<HTMLAnchorElement>) => {
     onClick?.(e);
-    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0 || (rest.target && rest.target !== "_self") || rest.download != null) return;
     e.preventDefault(); navigate(to); onAfterNavigate?.();
   };
-  return <a href={to} onClick={handle} {...rest}>{children}</a>;
+  return <a href={routeHref(to)} onClick={handle} {...rest}>{children}</a>;
 }
