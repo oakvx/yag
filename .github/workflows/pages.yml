@@ -8,6 +8,15 @@ on:
     paths:
       - ".github/workflows/pages.yml"
       - "src/**"
+      - "public/**"
+      - "scripts/console-commits.mjs"
+      - "scripts/repository-stats.mjs"
+      - "scripts/xmb_css_guard.mjs"
+      - "tests/repository-stats.test.mjs"
+      - "tests/pages-smoke.mjs"
+      - "index.html"
+      - "tsconfig.json"
+      - "vite.config.ts"
       - "package.json"
       - "package-lock.json"
 
@@ -37,10 +46,21 @@ jobs:
       - run: npm ci
       - name: Guard XMB destination-column layout against invisible CSS masks
         run: node scripts/xmb_css_guard.mjs
+      - name: Check site types and repository statistics
+        run: |
+          npx tsc --noEmit
+          node --test tests/repository-stats.test.mjs
       - name: Build site
         env:
+          VITE_HASH_ROUTING: "1"
           PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
         run: VITE_PUBLIC_BASE="${PAGES_BASE_PATH%/}/" npm run build -- --base="${PAGES_BASE_PATH%/}/"
+      - name: Install Chromium for Pages smoke test
+        run: npx playwright install --with-deps chromium
+      - name: Verify static navigation in Chromium
+        env:
+          PAGES_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+        run: node --test tests/pages-smoke.mjs
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
