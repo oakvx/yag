@@ -341,7 +341,7 @@ static int pool_primary_fallback_acquire(yag_config *cfg) {
     return ok;
 }
 static void pool_complete(yag_config *cfg,int index,int rc,long status) {
-    int unstable=status>=500 || (status==0 && rc!=CURLE_OK
+    int unstable=status>=500 || (status==0 && rc!=YAG_RESOURCE_BUSY && rc!=CURLE_OK
         && rc!=CURLE_ABORTED_BY_CALLBACK && rc!=CURLE_WRITE_ERROR);
     pthread_mutex_lock(&cfg->lock);
     unsigned *active=index==0?&cfg->default_pool_active:
@@ -353,6 +353,11 @@ static void pool_complete(yag_config *cfg,int index,int rc,long status) {
     if(*active)(*active)--;
     if(index>0) {
         yag_pool_backend *backend=&cfg->pool[index-1];
+        if(rc==YAG_RESOURCE_BUSY) {
+            backend->requests_reserved--;
+            backend->admission_capacity_skips++;
+            cfg->pool_capacity_rejections++;
+        }
         if(backend->vram_reserved_mb>=backend->vram_reservation_mb)
             backend->vram_reserved_mb-=backend->vram_reservation_mb;
         else backend->vram_reserved_mb=0;
@@ -375,6 +380,12 @@ void provider_pool_status_handle(int fd,yag_config *cfg) {
     yyjson_mut_val *items=root?yyjson_mut_obj_add_arr(d,root,"data"):NULL;
     int ok=root && items && yyjson_mut_obj_add_str(d,root,"object","gateway.pool");
     pthread_mutex_lock(&cfg->lock);
+    if(ok && cfg->dedicated_request_limit) {
+        long long used=dedicated_quota_used(cfg);
+        ok=yyjson_mut_obj_add_uint(d,root,"dedicated_request_limit",cfg->dedicated_request_limit)
+            && (used>=0 ? yyjson_mut_obj_add_uint(d,root,"dedicated_requests_used",(unsigned long long)used)
+                        : yyjson_mut_obj_add_null(d,root,"dedicated_requests_used"));
+    }
     if(ok)ok=yyjson_mut_obj_add_uint(d,root,"replica_count",cfg->pool_count+1)
         && yyjson_mut_obj_add_uint(d,root,"resource_queue_wait_ms",cfg->pool_wait_ms)
         && yyjson_mut_obj_add_uint(d,root,"resource_waiting",cfg->pool_waiting)
@@ -451,6 +462,11 @@ int upstream_for_model(const yag_config *c,const char *model,const char *path,
         if(index<0) {
             if(status)*status=0;
             return index==-2?YAG_RESOURCE_BUSY:CURLE_COULDNT_CONNECT;
+        }
+        if(index>0 && c->pool[index-1].exclusive_models && !dedicated_quota_reserve(c)) {
+            pool_complete(state,index,YAG_RESOURCE_BUSY,0);
+            if(status)*status=0;
+            return YAG_RESOURCE_BUSY;
         }
         const yag_config *replica=c;
         if(index>0) {

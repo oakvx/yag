@@ -115,6 +115,8 @@ typedef struct {
     const char *provider_store;
     /* Opt-in write-only audit trail for administrative HTTP responses. */
     int admin_audit_fd;
+    int dedicated_quota_fd;
+    unsigned dedicated_request_limit;
     size_t static_key_count;
     const char *ollama_admin_url;
     pthread_cond_t ollama_job_done;
@@ -142,6 +144,10 @@ void models_handle(int fd, const yag_config *c);
 void models_handle_detail(int fd, const yag_config *c, const char *model_id);
 void provider_check_handle(int fd,const yag_config *cfg,const char *body,size_t len);
 void providers_status_handle(int fd,yag_config *cfg);
+int dedicated_quota_init(const char *path);
+long long dedicated_quota_used(const yag_config *cfg);
+int dedicated_quota_open(yag_config *cfg);
+int dedicated_quota_reserve(const yag_config *cfg);
 void model_capabilities_handle(int fd,const yag_config *cfg);
 int send_all(int fd, const void *data, size_t len);
 void reply(int fd, int status, const char *type, const char *body);

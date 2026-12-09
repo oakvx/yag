@@ -234,3 +234,34 @@ spend cap or provider privacy guarantee.
 Always use the test script described in
 [real-model qualification](../integrations/live-model.md) before declaring
 a particular backend/model combination compatible.
+
+## Persistent admission limit for dedicated models
+
+Set a single shared ceiling on attempts sent to any managed pool replica
+with `exclusive_models: true`. The Host reserves one unit on local disk
+before contacting the provider. Failed connections and interrupted streams
+consume that unit because the provider may already have received the call.
+A crash after reservation can also consume a unit without dispatch. Local
+models, the primary backend, static routes and unrestricted replicas remain
+outside this counter. The separate per-replica limit still applies.
+
+Initialize the ledger **once** as the Host service account, in a private
+directory on a local filesystem. Initialization refuses an existing path:
+
+```sh
+./build/yag --init-dedicated-quota /private/yag/dedicated.quota
+export YAG_DEDICATED_REQUEST_LIMIT=100
+export YAG_DEDICATED_QUOTA_FILE=/private/yag/dedicated.quota
+```
+
+For the LAN deployment, run the image's `/usr/local/bin/yag` initializer
+with the service's existing state volume mounted at `/opt/yag/state`.
+Set both variables in `.env.lan` using the **container** ledger path.
+Keep the ledger across restarts. Multiple Host processes must use the same
+local file and limit to share an allowance. Each reservation adds one byte.
+Use a new ledger for a new allocation and stop all writers before switching.
+
+At the ceiling or on a reservation error, the gateway rejects dedicated
+inference before contacting a backend. Inspect `dedicated_request_limit` and
+`dedicated_requests_used` on the authenticated `/api/providers/pool` endpoint.
+The units are attempts. Provider prices, usage and invoices are independent.

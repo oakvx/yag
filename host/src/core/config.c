@@ -307,6 +307,7 @@ static int open_admin_audit(yag_config *cfg) {
 int config_load(yag_config *c) {
     memset(c, 0, sizeof(*c));
     c->admin_audit_fd=-1;
+    c->dedicated_quota_fd=-1;
     c->bind=env("YAG_BIND", "127.0.0.1"); c->port=env("YAG_PORT", "8080");
     c->upstream=env("YAG_UPSTREAM_URL", "http://127.0.0.1:8000/v1");
     c->upstream_key=env("YAG_UPSTREAM_KEY", ""); c->api_key=env("YAG_API_KEY", "");
@@ -467,6 +468,11 @@ int config_load(yag_config *c) {
     c->static_key_count=c->extra_key_count;
     for(size_t i=0;i<c->static_key_count;i++)c->key_enabled[i]=1;
 
+    if (env_limit("YAG_DEDICATED_REQUEST_LIMIT","0",1000000,&c->dedicated_request_limit)
+            || dedicated_quota_open(c)) {
+        fputs("Set YAG_DEDICATED_REQUEST_LIMIT with an initialized private YAG_DEDICATED_QUOTA_FILE\n", stderr);
+        return -1;
+    }
     if (load_routes(c) || load_pool(c) || provider_manager_load(c)
         || load_capabilities(c) || load_reviewed_runs(c) || open_admin_audit(c)) return -1;
     if (strcmp(c->bind,"127.0.0.1") && strcmp(c->bind,"::1")) fprintf(stderr,"WARNING: LAN exposure enabled. HTTP is unencrypted; use a trusted TLS reverse proxy and firewall.\n");
@@ -520,4 +526,5 @@ void config_free(yag_config *c) {
     free(c->extra_scope_storage);
     for(size_t i=0;i<c->capability_count;i++)free(c->capabilities[i].model);
     if(c->admin_audit_fd>=0)close(c->admin_audit_fd);
+    if(c->dedicated_quota_fd>=0)close(c->dedicated_quota_fd);
 }
