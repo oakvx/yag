@@ -59,6 +59,7 @@ class ReleaseGateTests(unittest.TestCase):
         cases = [
             {'qualified':False}, {'source':'operator_configuration'},
             {'gateway_commit':'c'*40}, {'schema_version':1},
+            {'schema_version':3.0}, {'gateway_commit':None},
             {'model_id_sha256':'invalid'}, {'scope':'other'},
             {'protocol_selection':'chat'}, {'stream_requested':False},
             {'tool_replay_requested':False}, {'results':[]},
@@ -71,6 +72,14 @@ class ReleaseGateTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertRaises(ValueError, self.run_case,
                     dict(valid_report(), **change))
+
+    def test_protocol_must_be_a_string(self):
+        for value in (None, [], {}):
+            with self.subTest(value=value):
+                data = valid_report()
+                data['results'][0]['protocol'] = value
+                with self.assertRaisesRegex(ValueError, 'Unknown protocol'):
+                    self.run_case(data)
 
     def test_duplicate_protocol_and_failed_stream(self):
         data=valid_report()
