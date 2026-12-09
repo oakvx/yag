@@ -44,6 +44,9 @@ def main():
         print(f'Capability lookup failed: {exc}', file=sys.stderr)
         return 1
     if args.host_record:
+        if len(args.model.encode('utf-8')) > 255 or any(ord(c) < 32 or ord(c) == 127 for c in args.model):
+            print('Model ID cannot be represented in Host configuration', file=sys.stderr)
+            return 1
         stamp = datetime.datetime.fromisoformat(record['measured_at_utc'])
         record = {'model': args.model, 'gateway_commit': record['gateway_commit'],
                   'ollama_manifest_sha256': record['ollama_manifest_sha256'],

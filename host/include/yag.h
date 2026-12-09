@@ -29,7 +29,7 @@ typedef struct {
     int has_context_window;
 } yag_model_capability;
 typedef struct {
-    char model[129], commit[41], manifest[65];
+    char model[256], commit[41], manifest[65];
     unsigned long long measured_at;
 } yag_reviewed_run;
 typedef struct {

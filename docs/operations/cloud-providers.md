@@ -37,16 +37,15 @@ HTTP is accepted only for previously allowed private/local `/v1` backends.
 Never put API credentials into URL query strings, GitHub Actions variables
 or version-controlled configuration.
 
-## Alternative: encrypted native Host BYOK vault
+## Encrypted provider aliases
 
-For a native POSIX Host (not Docker Compose), use
-[the age-encrypted provider vault](native-byok-vault.md) to store aliases
-encrypted at rest, rotate recipients and supply the secrets to the native
-YAG executable without an unencrypted credential file. The Host process
-still inherits keys in memory/environment; Compose deployment credentials
-are **not** encrypted by that workflow.
+Native POSIX Hosts and the optional Linux LAN vault image can load provider
+aliases from an age-encrypted file. The Host inherits the decrypted keys in
+its process environment. The Docker overlay mounts the vault read-only and
+keeps pool alias values out of the container configuration. See the
+[setup, migration and restart instructions](native-byok-vault.md).
 
-## Configure an individual private provider credential
+## Configure a credential with the default environment-based deployment
 
 On the **central YAG Host**:
 
