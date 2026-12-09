@@ -168,7 +168,7 @@ function ModelCapabilityPanel({apiKey}: {apiKey:string}) {
         <p>Streaming and function-tool replay passed for Chat Completions, Responses and Messages.</p>
         <dl><dt>Gateway commit</dt><dd><code>{run.gateway_commit}</code></dd>
         <dt>Ollama manifest SHA-256</dt><dd style={{overflowWrap:'anywhere'}}><code>{run.ollama_manifest_sha256}</code></dd></dl>
-      </details>):<div className="empty-table">No current reviewed reports</div>}
+      </details>):<div className="empty-table">{apiKey?'No current reviewed reports':'Connect to the gateway to view reviewed runs.'}</div>}
     </>}
   </section>
 }
