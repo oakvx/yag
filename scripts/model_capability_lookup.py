@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Look up a reviewed Colibri report for an exact gateway and model revision."""
 import argparse
+import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -34,12 +35,19 @@ def main():
     parser.add_argument('--model', required=True)
     parser.add_argument('--manifest', required=True)
     parser.add_argument('--commit', required=True)
+    parser.add_argument('--host-record', action='store_true',
+                        help='Export a compact record for YAG_REVIEWED_MODEL_RUNS')
     args = parser.parse_args()
     try:
         record = lookup(args.directory, args.model, args.manifest, args.commit)
     except (ValueError, OSError) as exc:
         print(f'Capability lookup failed: {exc}', file=sys.stderr)
         return 1
+    if args.host_record:
+        stamp = datetime.datetime.fromisoformat(record['measured_at_utc'])
+        record = {'model': args.model, 'gateway_commit': record['gateway_commit'],
+                  'ollama_manifest_sha256': record['ollama_manifest_sha256'],
+                  'measured_at_unix': int(stamp.timestamp())}
     print(json.dumps(record, sort_keys=True))
     return 0
 

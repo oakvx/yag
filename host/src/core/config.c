@@ -172,6 +172,56 @@ static int load_routes(yag_config *c) {
 static const char *const feature_names[]={
     "streaming","function_tools","json_schema","reasoning","vision","audio",NULL
 };
+static int read_report_field(yyjson_val *item, const char *name, char *out,
+                             size_t capacity, int hex) {
+    yyjson_val *value = yyjson_obj_get(item, name);
+    const char *s = yyjson_get_str(value);
+    size_t len = yyjson_get_len(value);
+    if (!s || !len || len >= capacity || strlen(s) != len) return -1;
+    if (hex && (len != capacity - 1 || strspn(s, "0123456789abcdef") != len)) return -1;
+    for (size_t i = 0; i < len; i++)
+        if ((unsigned char)s[i] < 32 || (unsigned char)s[i] == 127) return -1;
+    memcpy(out, s, len + 1);
+    return 0;
+}
+
+static int load_reviewed_runs(yag_config *cfg) {
+    const char *raw = getenv("YAG_REVIEWED_MODEL_RUNS");
+    if (!raw || !*raw) return 0;
+    yyjson_doc *doc = strlen(raw) <= 32768 ? yyjson_read(raw, strlen(raw), 0) : NULL;
+    yyjson_val *rows = doc ? yyjson_doc_get_root(doc) : NULL;
+    size_t count = yyjson_arr_size(rows);
+    int valid = yyjson_is_arr(rows) && count <= 32;
+    yag_reviewed_run *runs = NULL;
+    if (valid && count) {
+        runs = calloc(count, sizeof(*runs));
+        valid = runs != NULL;
+    }
+    for (size_t i = 0; valid && i < count; i++) {
+        yyjson_val *row = yyjson_arr_get(rows, i);
+        yyjson_val *stamp = yyjson_obj_get(row, "measured_at_unix");
+        yag_reviewed_run *run = &runs[i];
+        valid = yyjson_obj_size(row) == 4 && yyjson_is_uint(stamp)
+            && yyjson_get_uint(stamp) > 0
+            && !read_report_field(row, "model", run->model, sizeof(run->model), 0)
+            && !read_report_field(row, "gateway_commit", run->commit, sizeof(run->commit), 1)
+            && !read_report_field(row, "ollama_manifest_sha256", run->manifest, sizeof(run->manifest), 1);
+        run->measured_at = yyjson_get_uint(stamp);
+        for (size_t j = 0; valid && j < i; j++)
+            if (!strcmp(runs[j].model, run->model) && !strcmp(runs[j].manifest, run->manifest)
+                && !strcmp(runs[j].commit, run->commit)) valid = 0;
+    }
+    yyjson_doc_free(doc);
+    if (!valid) {
+        free(runs);
+        fputs("Invalid YAG_REVIEWED_MODEL_RUNS\n", stderr);
+        return -1;
+    }
+    cfg->reviewed_runs = runs;
+    cfg->reviewed_run_count = count;
+    return 0;
+}
+
 static int load_capabilities(yag_config *cfg) {
     const char *raw=getenv("YAG_MODEL_CAPABILITIES");
     if(!raw || !*raw)return 0;
@@ -418,7 +468,7 @@ int config_load(yag_config *c) {
     for(size_t i=0;i<c->static_key_count;i++)c->key_enabled[i]=1;
 
     if (load_routes(c) || load_pool(c) || provider_manager_load(c)
-        || load_capabilities(c) || open_admin_audit(c)) return -1;
+        || load_capabilities(c) || load_reviewed_runs(c) || open_admin_audit(c)) return -1;
     if (strcmp(c->bind,"127.0.0.1") && strcmp(c->bind,"::1")) fprintf(stderr,"WARNING: LAN exposure enabled. HTTP is unencrypted; use a trusted TLS reverse proxy and firewall.\n");
     if(pthread_mutex_init(&c->lock,NULL))return -1;
     if(pthread_cond_init(&c->drained,NULL)) {
@@ -465,6 +515,7 @@ void config_free(yag_config *c) {
         free(c->routes[i].model);free(c->routes[i].url);
     }
     provider_pool_free(c->pool,c->pool_count);
+    free(c->reviewed_runs);
     free(c->extra_keys_storage);
     free(c->extra_scope_storage);
     for(size_t i=0;i<c->capability_count;i++)free(c->capabilities[i].model);

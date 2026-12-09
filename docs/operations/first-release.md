@@ -164,6 +164,26 @@ or expired evidence exits unsuccessfully. The operator must verify artifact
 provenance and the runtime/endpoint pairing before adding a report. The Host
 continues to expose operator-declared capability hints separately.
 
+### Display reviewed runs in the Host and Console
+
+Generate the Host record from a reviewed report with the same lookup arguments
+and `--host-record`. For one or more records, combine their JSON objects into an
+array and set `YAG_REVIEWED_MODEL_RUNS` before starting the Host. For example:
+
+```sh
+python3 scripts/model_capability_lookup.py --directory ./reviewed-reports \
+  --model "$MODEL_ID" --commit "$GATEWAY_COMMIT" --manifest "$OLLAMA_MANIFEST_SHA256" \
+  --host-record > reviewed-model.json &&
+  YAG_REVIEWED_MODEL_RUNS="$(jq -sc . reviewed-model.json)" ./build/yag
+```
+
+The Host accepts up to 32 records. The authenticated capability endpoint
+includes them under `reviewed_runs`; Models in the Console displays the tested
+commit, manifest and UTC date. The Host trusts the administrator's import.
+Reports describe historical runs, and do not establish which binary or model
+is serving a request now. Runs older than 30 days are omitted on each read.
+Inference enforcement continues to use the declared capability policy.
+
 ## Stable release protection
 
 A plain `vMAJOR.MINOR.PATCH` tag is not enough to publish a stable release.

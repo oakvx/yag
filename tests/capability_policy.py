@@ -25,6 +25,11 @@ class CapabilityPolicy(unittest.TestCase):
                 {'model':'response-echo','features':[]},
                 {'model':'response-tools','features':['function_tools']},
                 {'model':'response-stream','features':['streaming']}]),
+            YAG_REVIEWED_MODEL_RUNS=json.dumps([
+                {'model':'reviewed-only','gateway_commit':'a'*40,
+                 'ollama_manifest_sha256':'b'*64,'measured_at_unix':int(time.time())},
+                {'model':'expired','gateway_commit':'a'*40,
+                 'ollama_manifest_sha256':'c'*64,'measured_at_unix':1}]),
             YAG_ENFORCE_MODEL_CAPABILITIES='1',
             NO_PROXY='127.0.0.1,localhost')
         cls.proc=subprocess.Popen([sys.argv[1]],env=env,
@@ -45,7 +50,19 @@ class CapabilityPolicy(unittest.TestCase):
     def test_registry_is_not_model_verification(self):
         status,_,body=request(self.port,'GET','/api/models/capabilities')
         self.assertEqual(status,200,body)
-        self.assertFalse(json.loads(body)['verified'])
+        registry = json.loads(body)
+        self.assertFalse(registry['verified'])
+        self.assertNotIn('reviewed-only', [row['model'] for row in registry['data']])
+        self.assertEqual([row['model'] for row in registry['reviewed_runs']], ['reviewed-only'])
+        self.assertEqual(registry['reviewed_runs'][0]['ollama_manifest_sha256'], 'b'*64)
+
+    def test_invalid_reviewed_records_fail_at_startup(self):
+        for raw in ('{}', '[null]', '[{"model":"incomplete"}]'):
+            with self.subTest(raw=raw):
+                env = dict(os.environ, YAG_API_KEY=KEY, YAG_REVIEWED_MODEL_RUNS=raw)
+                result = subprocess.run([sys.argv[1]], env=env, timeout=2, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'YAG_REVIEWED_MODEL_RUNS', result.stderr)
 
     def test_denied_chat_features(self):
         p={'model':'response-echo','messages':[{'role':'user','content':'Hello'}]}

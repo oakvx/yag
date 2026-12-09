@@ -29,6 +29,10 @@ typedef struct {
     int has_context_window;
 } yag_model_capability;
 typedef struct {
+    char model[129], commit[41], manifest[65];
+    unsigned long long measured_at;
+} yag_reviewed_run;
+typedef struct {
     char *model;
     char *url;
     const char *key;
@@ -71,6 +75,8 @@ typedef struct {
     time_t default_pool_unavailable_until;
     yag_model_capability capabilities[32];
     size_t capability_count;
+    yag_reviewed_run *reviewed_runs;
+    size_t reviewed_run_count;
     long timeout;
     time_t started;
     pthread_mutex_t lock;
