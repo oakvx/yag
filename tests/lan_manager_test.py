@@ -27,6 +27,15 @@ def config(managed=False):
 
 
 class LanManagerTest(unittest.TestCase):
+    def test_vault_overlay_and_plaintext_conflict(self):
+        settings = config()
+        settings["YAG_VAULT_DIR"] = str(Path.cwd().resolve() / "vault")
+        command = lan.compose_command(settings, "up")
+        self.assertEqual(Path(command[-2]).name, "compose.lan.vault.yaml")
+        settings["YAG_POOL_KEY_4"] = "fixture-only-alias"
+        with self.assertRaises(lan.SetupError):
+            lan.compose_command(settings, "up")
+
     def test_init_is_offline_and_works_without_docker(self):
         with tempfile.TemporaryDirectory() as temp:
             with mock.patch.object(lan, "ROOT", Path(temp)), mock.patch.object(

@@ -1,0 +1,23 @@
+# Apply after compose.lan.yaml. Only the Host can read this dedicated directory.
+services:
+  yag:
+    image: yag:vault-local
+    build:
+      context: .
+      target: vault
+    environment:
+      YAG_POOL_KEY_1: ""
+      YAG_POOL_KEY_2: ""
+      YAG_POOL_KEY_3: ""
+      YAG_POOL_KEY_4: ""
+      YAG_POOL_KEY_5: ""
+      YAG_POOL_KEY_6: ""
+      YAG_POOL_KEY_7: ""
+      YAG_POOL_KEY_8: ""
+    volumes:
+      - type: bind
+        source: ${YAG_VAULT_DIR:?Set the absolute private vault directory}
+        target: /run/yag-vault
+        read_only: true
+        bind:
+          create_host_path: false

@@ -12,7 +12,7 @@ import ssl
 import stat
 from urllib.parse import urlsplit
 
-from lan_ops import read_entries, read_pool, validate_backend
+from lan_ops import provider_aliases, read_entries, read_pool, validate_backend
 
 KEY_PATTERN = re.compile(r'YAG_POOL_KEY_[1-8]\Z')
 SCOPE_ALLOWED = {'inference', 'models', 'inference+models'}
@@ -107,12 +107,17 @@ def evaluate(config_path, ca_path=None):
     except (ValueError, json.JSONDecodeError):
         add('provider_pool','block','Provider pool configuration is invalid')
         pool = []
+    try:
+        aliases = provider_aliases(env)
+    except ValueError:
+        aliases = set()
+        add('provider_vault','block','Cannot verify configured provider vault or conflicting plaintext aliases')
     for entry in pool:
         if urlsplit(entry['url']).scheme != 'https':
             continue
         if (entry.get('exclusive_models') is not True or not entry.get('models')
                 or not KEY_PATTERN.fullmatch(entry.get('key_env') or '')
-                or not env.get(entry['key_env'])):
+                or entry['key_env'] not in aliases):
             add('cloud_scope','block','Cloud backends need dedicated model IDs and a private credential alias')
         if not entry.get('max_requests_per_run',0):
             add('cloud_admission','block','Cloud backend must have a positive per-run request ceiling')

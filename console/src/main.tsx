@@ -128,29 +128,48 @@ function ProviderOperations({apiKey}: {apiKey:string}) {
     {!rows.length && !err && <div className="tiny-note">Add an API key to view provider operations.</div>}
   </section>
 }
+type ReviewedRun = {model:string; gateway_commit:string; ollama_manifest_sha256:string; measured_at_unix:number}
+
 function ModelCapabilityPanel({apiKey}: {apiKey:string}) {
-  const [rows,setRows]=useState<ModelCapabilities[]>([])
+  const [registry,setRegistry]=useState<{data:ModelCapabilities[]; reviewed_runs?:ReviewedRun[]}>({data:[]})
   const [err,setErr]=useState('')
-  const reload=useCallback(async()=>{
-    if(!apiKey){setRows([]);setErr('');return}
-    try {
-      const data=await (await api('/api/models/capabilities',apiKey)).json()
-      if(!Array.isArray(data.data))throw new Error('Unexpected capability registry')
-      setRows(data.data);setErr('')
-    } catch(e){setRows([]);setErr((e as Error).message)}
-  },[apiKey])
-  useEffect(()=>{void reload()},[reload])
+  const [revision,setRevision]=useState(0)
+  useEffect(()=>{
+    let active=true
+    setRegistry({data:[]})
+    setErr('')
+    if(apiKey) {
+      void (async()=>{
+        try {
+          const data=await (await api('/api/models/capabilities',apiKey)).json()
+          if(!Array.isArray(data.data) || (data.reviewed_runs !== undefined && !Array.isArray(data.reviewed_runs)))
+            throw new Error('Unexpected capability registry')
+          if(active)setRegistry(data)
+        } catch(e){if(active)setErr((e as Error).message)}
+      })()
+    }
+    return ()=>{active=false}
+  },[apiKey,revision])
+  const runs=registry.reviewed_runs ?? []
   return <section className="panel"><div className="panel-head">
-    <div><h2>Declared model capabilities</h2><p>Operator-configured hints only: not validated by model execution.</p></div>
-    <button className="outline-button small" onClick={()=>void reload()}>Refresh</button>
+    <div><h2>Model capabilities</h2><p>Declarations configured on this Host.</p></div>
+    <button className="outline-button small" onClick={()=>setRevision(n=>n+1)}>Refresh</button>
     </div>
-    {rows.length?rows.map((cap,i)=><div className="model-row" key={cap.model+String(i)}>
-      <span className="model-name"><span className="model-icon"><Cpu size={15}/></span>{cap.model}</span>
-      <span className="secondary">{cap.features.length?cap.features.join(', '):'No features declared'}</span>
-      <span className="tiny-note">Window: {cap.context_window || 'unknown'} · unverified</span>
-    </div>):<div className="empty-table"><Box size={20}/><b>No capabilities declared</b>
-      <span>{err || 'Configure YAG_MODEL_CAPABILITIES to describe known model features.'}</span>
-    </div>}
+    {err?<div className="empty-table" role="alert">{err}</div>:<>
+      {registry.data.length?registry.data.map(cap=><div className="model-row" key={cap.model}>
+        <span className="model-name"><span className="model-icon"><Cpu size={15}/></span>{cap.model}</span>
+        <span className="secondary">{cap.features.length?cap.features.join(', '):'No features declared'}</span>
+        <span className="tiny-note">Window: {cap.context_window || 'unknown'} · operator declaration</span>
+      </div>):<div className="empty-table">No capabilities declared</div>}
+      <div className="panel-head"><div><h3>Reviewed Colibri runs</h3>
+        <p>Operator-imported reports for the model revision and gateway commit shown.</p></div></div>
+      {runs.length?runs.map(run=><details key={[run.model,run.gateway_commit,run.ollama_manifest_sha256].join(':')}>
+        <summary>{run.model} · {new Date(run.measured_at_unix*1000).toISOString().slice(0,10)} UTC</summary>
+        <p>Streaming and function-tool replay passed for Chat Completions, Responses and Messages.</p>
+        <dl><dt>Gateway commit</dt><dd><code>{run.gateway_commit}</code></dd>
+        <dt>Ollama manifest SHA-256</dt><dd style={{overflowWrap:'anywhere'}}><code>{run.ollama_manifest_sha256}</code></dd></dl>
+      </details>):<div className="empty-table">{apiKey?'No current reviewed reports':'Connect to the gateway to view reviewed runs.'}</div>}
+    </>}
   </section>
 }
 function ProviderProbe({apiKey,model}: {apiKey:string;model?:string}) {
