@@ -17,7 +17,7 @@ COPY third_party/ third_party/
 RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build --parallel
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libcurl4 ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
@@ -34,3 +34,13 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
   CMD curl --fail --silent --show-error http://127.0.0.1:8080/health > /dev/null || exit 1
 ENTRYPOINT ["/usr/local/bin/yag"]
+
+FROM runtime AS vault
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends age python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY scripts/provider_vault.py /opt/yag/provider_vault.py
+USER 10001:10001
+ENTRYPOINT ["python3","-I","/opt/yag/provider_vault.py","exec","--vault","/run/yag-vault/providers.age","--identity","/run/yag-vault/identity.txt","--host","/usr/local/bin/yag"]
+
+FROM runtime AS standard

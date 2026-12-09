@@ -15,7 +15,7 @@ BOOTSTRAP = ROOT / "scripts" / "lan_bootstrap.py"
 
 @unittest.skipUnless(shutil.which("docker"), "Docker CLI required")
 class LanComposeTest(unittest.TestCase):
-    def check_topology(self, managed):
+    def check_topology(self, managed, vault=False):
         with tempfile.TemporaryDirectory() as temp:
             args = [sys.executable, str(BOOTSTRAP), "--output-dir", temp,
                     "--lan-ip", "192.168.50.20", "--clients", "3"]
@@ -25,17 +25,27 @@ class LanComposeTest(unittest.TestCase):
             files = ["compose.yaml", "compose.lan.yaml"]
             if managed:
                 files.append("compose.lan.ollama.yaml")
+            if vault:
+                files.append("compose.lan.vault.yaml")
             cmd = ["docker", "compose", "--env-file", str(Path(temp) / ".env.lan")]
             for filename in files:
                 cmd.extend(["-f", filename])
             cmd.extend(["config", "--format", "json"])
             env = {k: v for k, v in os.environ.items()
                    if not k.startswith("YAG_")}
+            if vault:
+                env.update(YAG_VAULT_DIR=temp, YAG_POOL_KEY_4="dummy-plaintext-must-be-overridden")
             result = subprocess.run(cmd, cwd=ROOT, env=env, check=True,
                                     capture_output=True, text=True, timeout=30)
             config = json.loads(result.stdout)
             services = config["services"]
             yag = services["yag"]
+            if vault:
+                self.assertEqual(yag["build"]["target"], "vault")
+                self.assertFalse(any(yag["environment"].get(f"YAG_POOL_KEY_{i}") for i in range(1, 9)))
+                mount, = [v for v in yag["volumes"] if v["target"] == "/run/yag-vault"]
+                self.assertTrue(mount["read_only"])
+                self.assertEqual(Path(mount["source"]), Path(temp))
             caddy = services["caddy"]
             self.assertEqual(yag["environment"]["YAG_EXTRA_KEY_SCOPES"],
                              "inference+models,inference+models,inference+models")
@@ -58,6 +68,9 @@ class LanComposeTest(unittest.TestCase):
                 self.assertNotIn("ollama", services)
                 self.assertEqual(yag["environment"]["YAG_UPSTREAM_URL"],
                                  "http://host.docker.internal:11434/v1")
+
+    def test_vault_topology(self):
+        self.check_topology(True, vault=True)
 
     def test_existing_host_ollama(self):
         self.check_topology(False)

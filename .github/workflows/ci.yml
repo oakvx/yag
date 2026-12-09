@@ -128,6 +128,9 @@ jobs:
         run: docker compose config --quiet
       - name: Validate LAN topology for existing and managed Ollama
         run: python3 tests/lan_compose_test.py
+      - name: Exercise encrypted provider aliases in the vault image
+        run: bash tests/docker_vault_smoke.sh
+
       - name: Run image and check unprivileged process
         run: |
           test "$(docker image inspect --format '{{.Config.User}}' yag:ci)" = "10001:10001"

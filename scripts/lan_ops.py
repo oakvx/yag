@@ -20,6 +20,25 @@ import tempfile
 from urllib.parse import urlsplit
 
 from lan_bootstrap import secure_windows_acl
+from provider_vault import configured_aliases
+
+
+def provider_aliases(env):
+    names = {f"YAG_POOL_KEY_{i}" for i in range(1, 9)}
+    plaintext = {name for name in names if env.get(name)}
+    directory = env.get("YAG_VAULT_DIR")
+    if not directory:
+        return plaintext
+    if plaintext:
+        raise ValueError("Remove plaintext pool aliases before enabling the Docker vault")
+    path = Path(directory)
+    if not path.is_absolute():
+        raise ValueError("YAG_VAULT_DIR requires an absolute path")
+    try:
+        return configured_aliases(path)
+    except OSError as exc:
+        raise ValueError("Cannot access the configured provider vault or identity") from exc
+
 
 
 def validate_backend(url):
@@ -209,8 +228,8 @@ def configure_provider(path, action, url=None, key_env=None, models=None,
         if key_env:
             if not re.fullmatch(r"YAG_POOL_KEY_[1-8]", key_env):
                 raise ValueError("Use one of YAG_POOL_KEY_1..8 for private replica credentials")
-            if not env.get(key_env):
-                raise ValueError("Configured key_env must exist in the private .env.lan")
+            if key_env not in provider_aliases(env):
+                raise ValueError("Configured key_env must exist in the private credential store")
             entry["key_env"] = key_env
         pool.append(entry)
     elif action == "remove":
