@@ -146,6 +146,24 @@ weights. The operator must validate the endpoint/runtime pairing and the
 full model revision separately. Record the Ollama version, model digest and
 hardware in private deployment notes.
 
+## Local measured capability lookup
+
+Keep reviewed reports from authenticated Colibri runs in an operator-controlled
+directory. Name each report `<gateway_commit>-<model_id_sha256>-<ollama_manifest_sha256>.json`
+using lowercase hex from the reviewed artifact. Query a report with:
+
+```sh
+python3 scripts/model_capability_lookup.py --directory ./reviewed-reports \
+  --model "$MODEL_ID" --commit "$GATEWAY_COMMIT" --manifest "$OLLAMA_MANIFEST_SHA256"
+```
+
+The lookup revalidates freshness, GPU evidence and all three protocols on each
+read, then compares both model fingerprints with the report contents. A match
+reports streaming and tool replay for the tested runtime. Missing, mismatched
+or expired evidence exits unsuccessfully. The operator must verify artifact
+provenance and the runtime/endpoint pairing before adding a report. The Host
+continues to expose operator-declared capability hints separately.
+
 ## Stable release protection
 
 A plain `vMAJOR.MINOR.PATCH` tag is not enough to publish a stable release.
