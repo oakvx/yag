@@ -6,6 +6,8 @@ GitHub-hosted build proves compilation and mock integration, not real inference.
 
 ## Included in the candidate
 
+- Per-user Linux installer, `yag init` setup and a systemd user service. The release
+  workflow installs, updates, runs and removes the archive before publishing it.
 - C17 gateway, constrained HTTP parser, per-PC scoped keys and revocation.
 - Ollama model management, provider pool configuration and local React Console.
 - Chat Completions, the documented Responses subset and Anthropic-compatible

@@ -16,8 +16,8 @@ mv "$stage/console/dist/licenses.md" "$stage/licenses/console.md"
 cat > "$stage/RUNTIME.txt" <<EOF
 $(build/yag --version) - native Host for Linux x86_64
 
-Requires glibc 2.34 or later and libcurl 4 (Debian 12, Ubuntu 22.04, Fedora 35
-or later). The executable is dynamically linked.
+Requires glibc 2.34 or later and libcurl 4 (Debian 12, Ubuntu 22.04, current
+Fedora). The executable is dynamically linked.
 
   sh install.sh       install for the current user, then follow its instructions
   ./yag init && ./yag run directly from this directory instead

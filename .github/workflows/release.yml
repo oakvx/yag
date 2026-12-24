@@ -15,6 +15,7 @@ on:
       - "scripts/package_host.sh"
       - "scripts/release_verify.py"
       - "tests/install_smoke.sh"
+      - "tests/service_smoke.sh"
   workflow_dispatch:
 
 permissions:
@@ -70,6 +71,14 @@ jobs:
         env:
           RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
         run: tests/install_smoke.sh yag-linux-x86_64.tar.gz "${RELEASE_TAG#v}"
+      - name: Run the installed systemd user service
+        shell: bash
+        env:
+          YAG_DISPOSABLE_MACHINE: "1"
+        run: |
+          sudo loginctl enable-linger "$USER"
+          for _ in $(seq 50); do [[ -S "/run/user/$(id -u)/bus" ]] && break; sleep .1; done
+          tests/service_smoke.sh yag-linux-x86_64.tar.gz
       - uses: actions/upload-artifact@v7
         with:
           name: yag-host-linux-x86_64

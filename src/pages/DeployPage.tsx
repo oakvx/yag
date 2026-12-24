@@ -7,23 +7,19 @@ import { cn } from "@/utils/cn";
 
 type DeployTarget = "openai-local" | "ollama" | "lan-colibri";
 
-const QUICKSTART = `# 1 · Install the host toolchain (Debian / Ubuntu)
-sudo apt install build-essential cmake libcurl4-openssl-dev
+const QUICKSTART = `# 1 · Start a model server, for example Ollama
+ollama pull qwen3:8b
 
-# 2 · Clone and build
-git clone https://github.com/oakvx/yag && cd yag
-cmake -S . -B build
-cmake --build build -j
+# 2 · Install the package from github.com/oakvx/yag/releases (v0.1.0-rc.3 or later)
+mkdir yag && tar -xzf yag-linux-x86_64.tar.gz -C yag
+sh yag/install.sh
 
-# 3 · Configure and run on loopback
-export YAG_API_KEY="$(openssl rand -hex 32)"
-export YAG_UPSTREAM_URL="http://127.0.0.1:11434/v1"
-./build/yag
+# 3 · Test the model server, then start YAG now and at every login
+yag --check
+systemctl --user enable --now yag
 
-# 4 · Verify from another terminal
-curl http://127.0.0.1:8080/health
-curl http://127.0.0.1:8080/v1/models \\
-  -H "Authorization: Bearer $YAG_API_KEY"`;
+# 4 · Read your key and open http://127.0.0.1:8080
+grep ^YAG_API_KEY= ~/.config/yag/yag.env`;
 
 export function DeployPage() {
   const { query, navigate } = useRouter();
@@ -137,15 +133,15 @@ curl http://127.0.0.1:8080/v1/chat/completions \\
       {view === "quickstart" && (
         <section className="py-6 @lg:py-8">
           <Container>
-            <CodeBlock code={QUICKSTART} lang="bash" path="README · build / run" href={REPO_LINKS.build} showLineNumbers={false} />
+            <CodeBlock code={QUICKSTART} lang="bash" path="README · quick start" href={REPO_LINKS.readme} showLineNumbers={false} />
             <div className="mt-5 grid gap-4 @2xl:grid-cols-2">
               <div className="p-4 text-[13px] leading-relaxed text-muted">
                 <StatusBadge tone="implemented">Required</StatusBadge>
-                <p className="mt-2">A C17 compiler, CMake 3.16+, libcurl headers and pthreads. <code className="font-xmb text-paper">YAG_API_KEY</code> must be at least 16 characters.</p>
+                <p className="mt-2">x86_64 Linux with glibc 2.34 or later (Debian 12, Ubuntu 22.04, current Fedora) and libcurl. No root access: the installer writes a private configuration with a random key.</p>
               </div>
               <div className="p-4 text-[13px] leading-relaxed text-muted">
                 <StatusBadge tone="scope">Optional</StatusBadge>
-                <p className="mt-2">Node 18+ for the browser Console, Python 3 for the mock-upstream tests, Docker Compose for container and LAN-hub modes — see the guided runbook.</p>
+                <p className="mt-2">Building from source needs a C17 compiler, CMake 3.16+, libcurl headers, and Node 20+ for the Console. Docker Compose covers containers and the LAN hub — see the guided runbook.</p>
               </div>
             </div>
           </Container>
@@ -194,7 +190,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \\
                       onChange={(e) => setWithConsole(e.target.checked)}
                       className="accent-[#6ccbff]"
                     />
-                    <span>Build React Console (Node 18+)</span>
+                    <span>Build React Console (Node 20.19+)</span>
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -242,7 +238,7 @@ curl http://127.0.0.1:8080/v1/chat/completions \\
               <StatusBadge tone="scope">Optional Toolchains</StatusBadge>
               <ul className="mt-3 space-y-1.5 font-xmb text-[11.5px] text-muted">
                 <li>
-                  · <span className="text-paper">Node 18+ &amp; npm:</span> only required if compiling the browser
+                  · <span className="text-paper">Node 20.19+ &amp; npm:</span> only required if compiling the browser
                   Console (<code className="text-paper">console/dist</code>). API-only deployments can skip it.
                 </li>
                 <li>

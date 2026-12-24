@@ -13,45 +13,83 @@
 
 **One host. Multiple models. Every interface.**
 
-One native binary. One primary gateway key (plus optional additional keys). A default upstream + up to 16 per-model routes.
+One native binary in front of Ollama, llama.cpp, LM Studio, vLLM or any OpenAI-compatible server.
+Use your local models from **Claude Code**, **Codex**, any OpenAI SDK or the built-in Console.
+
 Your upstream does the inference — YAG owns everything around it:
 **auth, routing, protocol translation, limits.**
 
 [![status](https://img.shields.io/badge/status-experimental-orange?style=flat-square)](docs/architecture/STATUS.md)
-[![language](https://img.shields.io/badge/C-17-blue?style=flat-square)](#build)
-[![build](https://img.shields.io/badge/CMake-3.16%2B-066DA5?style=flat-square)](#build)
-[![deps](https://img.shields.io/badge/deps-libcurl%20·%20pthreads%20·%20yyjson-lightgrey?style=flat-square)](#build)
+[![language](https://img.shields.io/badge/C-17-blue?style=flat-square)](#build-from-source)
+[![build](https://img.shields.io/badge/CMake-3.16%2B-066DA5?style=flat-square)](#build-from-source)
+[![deps](https://img.shields.io/badge/deps-libcurl%20·%20pthreads%20·%20yyjson-lightgrey?style=flat-square)](#build-from-source)
 [![console](https://img.shields.io/badge/console-React%20·%20TypeScript-3178C6?style=flat-square)](console)
 [![bind](https://img.shields.io/badge/default%20bind-127.0.0.1-success?style=flat-square)](#configuration)
 [![tls](https://img.shields.io/badge/TLS-none-red?style=flat-square)](#security--threat-model)
 [![CI](https://github.com/oakvx/yag/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/oakvx/yag/actions/workflows/ci.yml?query=branch%3Amain)
 
-```sh
-export YAG_API_KEY="$(openssl rand -hex 32)"  # one key — that's the whole config
-cmake -S . -B build && cmake --build build -j && ./build/yag
-```
-
-<!-- Screenshot slot — drop a PNG at docs/assets/console.png and uncomment:
 <p>
-  <img src="docs/assets/console.png" alt="YAG Console" width="820">
+  <img src="docs/assets/console.png" alt="YAG Console: a conversation with a local model" width="820">
 </p>
--->
 
 </div>
 
+## Quick start
+
+**1. Have a model server running.** With [Ollama](https://ollama.com):
+
+```sh
+ollama pull qwen3:8b
+```
+
+**2. Install YAG** (Linux x86_64 with glibc 2.34 or later: Debian 12, Ubuntu 22.04, current Fedora). Download
+`yag-linux-x86_64.tar.gz` from [Releases](https://github.com/oakvx/yag/releases), then:
+
+```sh
+mkdir yag && tar -xzf yag-linux-x86_64.tar.gz -C yag
+sh yag/install.sh
+```
+
+The installer needs no root access. It copies YAG to `~/.local/share/yag`, finds your
+model server, and writes a private configuration with a random key to
+`~/.config/yag/yag.env`. Running it again updates YAG and keeps your settings;
+`sh yag/install.sh --uninstall` removes the program. Weekly packages published before
+`v0.1.0-rc.3` do not contain the installer. On Windows and macOS, use
+[Docker](docs/deployment/docker.md) for the Host.
+
+**3. Check and start it.**
+
+```sh
+yag --check                        # is the model server reachable?
+systemctl --user enable --now yag  # start now and at every login
+```
+
+If the shell does not find `yag`, use `~/.local/bin/yag` or open a new login session. Without
+systemd, run `yag` in a terminal. Open <http://127.0.0.1:8080> and sign in with the
+key printed by `grep ^YAG_API_KEY= ~/.config/yag/yag.env`.
+
+**4. Connect an application.** The Console's **Integrations** page shows ready-to-copy settings
+with your address and model. For Claude Code they look like this:
+
+```sh
+export ANTHROPIC_BASE_URL='http://127.0.0.1:8080'
+export ANTHROPIC_AUTH_TOKEN='your-yag-api-key'
+export ANTHROPIC_MODEL='qwen3:8b'
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536
+claude
+```
+
+Coding agents need a model with tool support and a large context. See
+[Claude Code](docs/integrations/claude-code.md) and [Codex](docs/integrations/codex.md).
+
 > [!WARNING]
-> **This is a foundation, not a fortress.** Codex CLI 0.167.0 completed a text exchange
-> and a client-side shell-tool cycle against a deterministic mock backend; compatibility
-> with real inference models remains unverified. The Anthropic adapter now handles
-> streaming text and function tools. Claude Code CLI now completes streaming text
-> and a local Read-tool cycle against a deterministic mock backend; real models
-> remain **unverified**. No native TLS, CORS
-> configuration, complete audit identity system or network-exposed admin API. **Do not deploy this on an untrusted network.**
-> Full scope: [architecture & status](docs/architecture/STATUS.md).
+> **YAG is pre-release software for your own computer or a trusted LAN.** It listens on
+> localhost by default, has no built-in TLS and has not had an independent security audit.
+> Do not expose it to the internet. To serve other PCs, use the
+> [LAN setup](docs/deployment/lan-hub.md), which adds HTTPS and per-device keys.
+> What has been tested, and what has not: [status](docs/architecture/STATUS.md).
 
 ---
-
-For a first public candidate, follow the [first-release acceptance procedure](docs/operations/first-release.md). A packaged installer is not proof of real Colibri model compatibility or production security.
 
 ## Follow development
 
@@ -66,7 +104,8 @@ GitHub Actions now tests Host, Console and Desktop; performs scheduled
 CodeQL and dependency checks; and packages the Linux Host plus native
 Windows, macOS and Linux Desktop installers. Weekly snapshot packages
 are available as Actions artifacts; reviewed `vMAJOR.MINOR.PATCH` tags
-publish versioned GitHub Releases with SHA-256 checksums. A separate,
+publish versioned GitHub Releases with SHA-256 checksums. If GitHub has no free
+runner for one platform, only that job is retried. A separate,
 opt-in self-hosted Colibri runner can qualify real inference models.
 See [automation and runner setup](docs/operations/github-actions.md) and
 [release packages](docs/deployment/releases.md).
@@ -109,14 +148,14 @@ and a gatekeeper. Boring on purpose: C17, libcurl, pthreads, vendored yyjson.
 flowchart LR
     subgraph clients["Clients"]
         ui["Console<br/>browser, session key"]
-        api["curl · SDKs · agents*"]
+        api["curl · SDKs · Claude Code · Codex"]
     end
 
     subgraph host["YAG Host — one C17 binary, :8080"]
         auth["Auth<br/>primary key + ≤16 extra keys"]
         proto["Protocols<br/>Chat passthrough · Responses→Chat · Anthropic→Chat"]
         routes["Routing<br/>default upstream + ≤16 exact-model routes"]
-        limits["Limits<br/>1 MiB body · 16 KiB headers · 32 connections"]
+        limits["Limits<br/>1–8 MiB body · 16 KiB headers · 32 connections"]
     end
 
     subgraph upstreams["Upstreams"]
@@ -131,15 +170,14 @@ flowchart LR
     routes --> alt
 ```
 
-\* Codex has passed version-pinned mock qualification only; real model compatibility is unverified.
-
 ## ✅ What works today
 
 - **Host.** Strict request-line spacing and control-byte checks; duplicate Host and competing auth headers are rejected. Localhost HTTP server, public `/health`, one primary bearer key plus up to 16 extra keys, with optional read-only/scoped access for extra keys. HTTP header/body deadlines and connection caps are enforced.
 - **Chat Completions.** `GET /v1/models`, `GET /v1/models/{id}`, `POST /v1/chat/completions`, `POST /v1/completions` and `POST /v1/embeddings`, including transparent upstream SSE streaming for generation and tool-call structures for Chat. Bodies are passed through; upstream errors and status codes are forwarded verbatim. The upstream decides what it supports — YAG does not validate OpenAI semantics.
-- **Responses subset (stateless).** Text, function calls and tool results (including namespaced function tools), semantic SSE events and explicitly rejected unsupported features. A pinned Codex CLI completed mock text and shell-tool cycles; see [Responses support](docs/architecture/STATUS.md).
-- **Anthropic Messages.** `POST /v1/messages` translates text and function-tool exchanges in non-streaming and SSE modes. Tool definitions, selection, `tool_use`, mixed text/tool results, system text blocks and error-marked results are supported within a bounded subset. Accepts `Authorization: Bearer` or `x-api-key` with the YAG gateway secret.
-- **Console.** Served by the Host itself: session-only key entry, real status and model discovery, text chat with cancellation, copyable HTTP instructions. The playground doesn't do tools — API clients handle those themselves.
+- **Responses API (stateless), used by Codex.** Text, reasoning, images, function tools and tool results, including namespaced tools, with semantic SSE events. Unsupported features are rejected explicitly; see [Responses support](docs/architecture/STATUS.md).
+- **Anthropic Messages, used by Claude Code.** Text, reasoning, images, function tools and tool results, streaming or not, with token usage and Anthropic-style errors. Accepts `Authorization: Bearer` or `x-api-key` with the YAG key.
+- **Setup.** `yag init` writes a private configuration, `yag --check` tests the backend, and the release archive contains a per-user installer with a systemd service.
+- **Console.** Served by the Host itself: session-only key entry, real status and model discovery, text chat with visible reasoning and cancellation, copy-ready settings for Claude Code, Codex and curl. The playground doesn't do tools — API clients handle those themselves.
 - **Hard limits, enforced.** Bounded request size, connection count, socket and upstream timeouts.
 - **Central AI Control Plane.** Local-only Console model downloads/deletion, persistent runtime LAN clients with immediate revocation, optional private administrator audit events, cgroup and optional Linux host-visible hardware metrics, FIFO inference scheduler and model-aware least-inflight replica pool with passive cooldowns, optional operator-estimated VRAM reservations and per-backend concurrency limits. Provider Manager supports local live replica editing, secure credential aliases and model discovery probes when a private provider store is configured. Operator CLI supports encrypted configuration backups and controlled updates. See [Control Plane operations](docs/operations/control-plane.md).
 - **Additional multimodal passthrough.** OpenAI-compatible image generation and binary audio speech endpoints (backend support required, not implemented by Ollama automatically).
@@ -147,8 +185,8 @@ flowchart LR
 
 ## ❌ What doesn't
 
-- Complete Codex compatibility across real models and built-in server tools. The pinned mock-only Codex text and shell cycle passed; hosted `web_search` and other unsupported tool types are not provided by YAG.
-- Full Claude Code compatibility with real models. A real Claude Code CLI now passes a text turn and local Read-tool cycle against a mock backend; multimodal inputs, native thinking, native token counting, prompt caching and server-side tools are still unsupported.
+- Server-side tools (web search, code execution, tool search), stored responses, token counting and prompt caching. Claude Code and Codex work without them.
+- A quality guarantee for your model. YAG translates correctly formed tool calls, but small models often choose the wrong tool or arguments. The tested combinations are listed in the [status](docs/architecture/STATUS.md).
 - Automatic capability verification and predictive provider routing. `/v1/models` combines the default upstream with static route IDs; an opt-in circuit breaker now suppresses calls to failing routed providers, and only definitively failed connection setup may be retried. Operator-declared capability hints and passive provider health counters are not live model verification.
 - Native TLS, CORS configuration, **complete** security auditing, persistent request history, a security-audited identity system, encryption of all deployment credentials and unauthenticated connection-level abuse protection. An optional local JSONL trail records **administrative response status only**, without identities, secrets or request bodies. The LAN profile uses a **separate** Caddy TLS proxy; runtime-managed clients can be revoked without restart, but static bootstrap credentials still live in the private environment file. No independent security audit has been completed.
 - Complete cross-platform GPU telemetry and automatic cross-server capability matching. Linux DRM/sysfs can supply GPU utilization, VRAM and temperature when present, while NVIDIA-specific and other inaccessible sensors still need an exporter. Managed replica pools support explicit model allowlists and on-demand inventory probes, but YAG does not automatically verify model semantics.
@@ -191,10 +229,10 @@ Monitoring endpoints require a key with the `monitor` permission (or `all`); act
 fixed 60-second windows, `429` on excess with a `Retry-After` header indicating seconds remaining in the current window. Metrics count **request attempts**
 (invalid ones included), not successful generations.
 
-## Build
+## Build from source
 
 Linux. CMake 3.16+, a C17 compiler, libcurl dev headers, pthreads, Python 3 (tests),
-Node 18+ and npm (Console only).
+Node 20.19+ and npm (Console only).
 
 ```sh
 sudo apt install build-essential cmake libcurl4-openssl-dev python3 nodejs npm
@@ -206,7 +244,8 @@ ctest --test-dir build --output-on-failure
 
 yyjson 0.12.0 is vendored under `third_party/yyjson` with its license.
 The Console build is optional — API-only users can skip it. Generated assets are not
-committed; `YAG_ASSETS` defaults to `console/dist` relative to the Host's working directory.
+committed. Without `YAG_ASSETS`, the Host looks for `console/dist` in the working directory,
+then next to its executable.
 
 The Console's XMB category and item artwork comes from an MIT-licensed community
 pack of XMB icons, converted to vector outlines for this repository. Provenance and
@@ -214,15 +253,19 @@ the conversion steps are recorded in `third_party/xmb-icons`.
 
 ## Run
 
-Start an OpenAI-compatible server first. Say it lives at `http://127.0.0.1:8000/v1`:
+```sh
+./build/yag init --upstream http://127.0.0.1:8000/v1   # once; omit --upstream to search this computer
+./build/yag
+```
+
+YAG reads `$YAG_CONFIG` or `~/.config/yag/yag.env` when `YAG_API_KEY` is not set. Under a service
+manager, set the variables directly instead; a personal file is then ignored:
 
 ```sh
-# Secrets go in your service manager / private environment — not in public files.
 export YAG_API_KEY='REPLACE_WITH_A_LONG_RANDOM_SECRET'
 export YAG_UPSTREAM_URL='http://127.0.0.1:8000/v1'
 # Only if your upstream demands it:
 # export YAG_UPSTREAM_KEY='YOUR_UPSTREAM_SECRET'
-
 ./build/yag
 ```
 
@@ -231,6 +274,7 @@ storage for the current tab — keep it private, clear it when done.
 Or skip the browser entirely:
 
 ```sh
+export YAG_API_KEY="$(sed -n 's/^YAG_API_KEY=//p' ~/.config/yag/yag.env)"
 curl http://127.0.0.1:8080/health
 
 curl http://127.0.0.1:8080/v1/models \
@@ -294,9 +338,8 @@ at `http://127.0.0.1:11434/v1`. If it runs on Colibri on a **private LAN**,
 use `http://colibri:11434/v1` only after securing Ollama's network access.
 
 ```sh
-export YAG_API_KEY="$(openssl rand -hex 32)"
-export YAG_UPSTREAM_URL="http://127.0.0.1:11434/v1"
-./build/yag
+yag init --upstream http://127.0.0.1:11434/v1
+yag
 ```
 
 Your applications connect to `http://127.0.0.1:8080/v1` with the YAG key
@@ -310,7 +353,7 @@ Do not expose YAG or Ollama directly to the public internet.
 
 ## Configuration
 
-Operator configuration is loaded at startup. Managed clients can be changed live; replica list changes still require a YAG redeployment.
+Settings are read at startup from the environment or from the configuration file, one `NAME=value` per line; the environment wins. The file must belong to you and be closed to other users. Clients and providers can be changed live from the Console. `yag init` raises `YAG_TIMEOUT` and `YAG_MAX_BODY_BYTES` for coding agents and enables both stores.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -325,6 +368,8 @@ Operator configuration is loaded at startup. Managed clients can be changed live
 | `YAG_MODEL_ROUTES` | empty | JSON array of ≤16 `{model,url,key_env?}` routes, validated at startup. Matched models go there; everything else goes to the default. |
 | `YAG_UPSTREAM_POOL` | empty | Up to 8 distinct replica backends for least-inflight scheduling. Replicas must serve identical model IDs. Keys via `key_env`. |
 | `YAG_OLLAMA_ADMIN_URL` | empty | Explicit trusted Ollama native API origin for localhost-only admin model operations. |
+| `YAG_CONFIG` | `~/.config/yag/yag.env` | Configuration file to load. `--config FILE` does the same. |
+| `YAG_PROVIDER_STORE` | empty | Private owner-only JSON file enabling provider editing in the Console. |
 | `YAG_CLIENT_STORE` | empty | Private owner-only JSON file enabling persistent runtime-issued client keys. |
 | `YAG_MAX_INFERENCE` | `0` | Global in-flight inference limit (0 disabled; max 32). |
 | `YAG_MAX_INFERENCE_PER_KEY` | `0` | Per-credential in-flight inference limit (0 disabled; max 32). |
@@ -340,7 +385,7 @@ Operator configuration is loaded at startup. Managed clients can be changed live
 | `YAG_TIMEOUT` | `120` | Total upstream timeout, 1–3600 s. Connect timeout: 10 s. |
 | `YAG_HEADER_DEADLINE_SECONDS` | `10` | Monotonic deadline for incoming HTTP headers; 1–300. |
 | `YAG_BODY_DEADLINE_SECONDS` | `30` | Monotonic deadline for HTTP request bodies; 1–3600. |
-| `YAG_ASSETS` | `console/dist` | Path to the compiled Console assets. |
+| `YAG_ASSETS` | found automatically | Path to the compiled Console assets. |
 
 Multi-backend routing — secrets by reference, never inline:
 
@@ -365,17 +410,18 @@ The default frontend exposes a model capability registry and per-provider operat
 
 Read this before exposing anything to a network you don't fully control.
 
-- **Keys live in the environment.** Use your service manager's restricted secret
+- **Keys live in the environment or a private file.** Use your service manager's restricted secret
   provisioning and account permissions. Environment variables can be visible to
   privileged users or via process inspection. Rotating the primary key = restart.
-- **Extra keys ≠ accounts.** They authenticate distinct clients, but there is no
-  per-key identity, scope, usage attribution, or revocation without a restart.
+- **Extra keys ≠ accounts.** Each key has a scope, a request count and a rate limit. Keys issued
+  from the Console can be revoked at once; those in `YAG_EXTRA_API_KEYS` need a restart.
 - **What doesn't exist:** encrypted secret store, unauthenticated connection-level
-  rate limiting, TLS server, CORS configuration, full security audit logging, request history,
-  administrative API.
+  rate limiting, TLS server, CORS configuration, full security audit logging, request history.
+- **Administration** (`/api/admin/*`) requires the primary key and is meant for the Host computer;
+  the LAN proxy blocks it.
 - **Public surface:** `/health` and Console assets only. Everything under `/v1/*`
   and `/api/*` requires the key.
-- **Hard caps:** 1 MiB request bodies, 16 KiB headers, 32 concurrent connections,
+- **Hard caps:** 1 MiB request bodies by default (8 MiB at most), 16 KiB headers, 32 concurrent connections,
   HTTP/1.x with connection close after each request, no chunked request bodies.
 - **Networking:** localhost by default; LAN binding is explicit and emits a warning.
   Plain HTTP exposes your keys and your traffic. For anything remote: terminate TLS
@@ -383,23 +429,17 @@ Read this before exposing anything to a network you don't fully control.
   experimental server. **Wi-Fi membership is not authentication.** Native TLS and
   hardened network-facing operation are not implemented.
 
-## Protocol qualification
-
-The native host, mock protocol tests and React console build pass. The pinned Codex
-CLI mock test verifies one streamed text turn and a shell-tool round trip. Claude Code CLI also passes a streamed text turn and local Read-tool cycle on its
-isolated mock. Both CLI qualification jobs remain informational; neither verifies
-real-model compatibility or the full range of client tools.
-
 ## Docs
 
+- [Changelog](CHANGELOG.md)
 - [Real-model qualification](docs/integrations/live-model.md)
 - [Isolated YAG real-backend probe](docs/integrations/real-model.md)
 - [Docker / Compose deployment](docs/deployment/docker.md)
-- [Linux release packaging](docs/deployment/releases.md)
-
+- [Release packages and verification](docs/deployment/releases.md)
+- [First-release acceptance](docs/operations/first-release.md)
 - [Integration notes](docs/integrations/README.md)
-- [Codex configuration & probe](docs/integrations/codex.md)
-- [Claude Code setup & mock verification](docs/integrations/claude-code.md)
+- [Codex setup](docs/integrations/codex.md)
+- [Claude Code setup](docs/integrations/claude-code.md)
 - [Architecture, scope & status](docs/architecture/STATUS.md)
 
 ---

@@ -15,6 +15,7 @@ inference model supports an agent protocol. Those checks run only on a
 | `release.yml` | Manual + `v*` tags | Host Linux package and all three Desktop installers. Attaches each to workflow artifacts. A reviewed tag publishes a GitHub Release with SHA-256 checksums and signed provenance |
 | `weekly-release.yml` | Monday 06:17 UTC + manual on `main` | Checks the exact main commit's latest CI/security runs, creates one immutable `vX.Y.Z-weekly.YYYYMMDD` tag per UTC week and dispatches signed prerelease packaging |
 | `live-model.yml` | Explicit manual dispatch on `main` only | Qualifies a **real** model with an isolated gateway on a self-hosted Linux runner |
+| `retry-lost-runners.yml` | A failed `ci.yml` or `release.yml` run | Reruns, up to five times, only jobs that never received a GitHub runner. A job that started and failed is never retried |
 | `prepare-rc.yml` | Manual dispatch from reviewed `main` | Checks exact-commit CI/security runs, creates a new `-rc.N` tag without overwriting and explicitly dispatches tagged packaging |
 
 Workflow checks do not issue credentials or add secrets to repository files.
