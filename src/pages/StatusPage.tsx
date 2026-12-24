@@ -68,10 +68,10 @@ const STATUS_ENTRIES: StatusEntry[] = [
     subsystem: "Console",
     status: "implemented",
     statusText: "Implemented",
-    summary: "Session-only key storage, status/model inspection, cancellable chat with visible reasoning, and copy-ready Claude Code, Codex and curl settings.",
+    summary: "Chat with files and images, a mark that shows where each model runs, copy-ready settings and keys for Claude Code, Codex and other apps, and a built-in manual. It loads nothing from the internet.",
     evidence: "console/src/main.tsx · tests/control_plane.py",
     evidenceHref: `${BLOB_URL}/console/src/main.tsx`,
-    caveats: "Browser playground handles text chat only — API clients execute tools themselves.",
+    caveats: "The Console chat does not run tools — API clients execute them themselves.",
   },
   {
     id: "responses-mock",

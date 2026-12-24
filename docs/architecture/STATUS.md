@@ -118,7 +118,7 @@ standalone, 4 MiB in the LAN profile, maximum 8 MiB).
 - Full Responses/Codex compatibility, stateful response storage and unsupported features described above. Anthropic token counting, audio, native prompt caching, tool search and built-in tools. Both adapters reject unsupported content explicitly.
 - A security-audited identity system, external-auth integration, network-level abuse protection, configured CORS, native TLS, encrypted-at-rest **live** secret storage and comprehensive structured request logs. An optional private admin-response JSONL audit trail exists, but it is not tamper-evident or a replacement for external security auditing. The primary key can issue and revoke up to 16 managed client keys at runtime when a private store is enabled; static bootstrap secrets still require rotation in private environment configuration. The per-key fixed-window quota does not protect unauthenticated connection admission.
 - Persistent request history, verified model capabilities, accurate financial spend accounting, CPU/RAM/GPU monitoring on all drivers, full backend settings and editing of static model routes in the Console. LAN replica CRUD, declared-model restrictions, priority tie-breaking and bounded model-list probes are available through the local Provider Manager when enabled. Per-provider request outcomes, observed upstream token usage, total latency and circuit state are now tracked in memory and shown in the Console, but may omit provider usage not reported in bounded responses. Request attempts are not necessarily successful generations.
-- The playground is text-only, and stores conversation only in React state until navigation/reload. It reports malformed/incomplete streams and errors; it does not execute or render tool calls.
+- The Console chat accepts text files and images, keeps chats in memory and saves them in the browser only after the user turns saving on. It reports malformed/incomplete streams and errors; it does not execute or render tool calls.
 
 ## Increment: model-aware pool and Linux sensor visibility
 
@@ -162,8 +162,8 @@ See [admin audit operations](../operations/admin-audit.md).
   refused with HTTP 409 while any pooled inference is active. Requests
   already in flight are not migrated, retried or terminated for reconfig.
 - Configured upstreams can be probed for advertised model IDs through
-  a bounded `/models` query. The browser checks these every 60 seconds
-  while its Control page remains open; this does not verify model
+  a bounded `/models` query. The Console checks one when the operator
+  presses **Check** in **Host** and **Servers**; this does not verify model
   capabilities or provide unattended health polling.
 - Exact-model static routes and the primary upstream are still configured
   through private environment settings; editing those live is outside

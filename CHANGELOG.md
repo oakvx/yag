@@ -11,10 +11,20 @@ The first candidate meant to be installed and used, not only evaluated.
 - **`yag init`** finds Ollama, LM Studio, llama.cpp or another local server and writes a
   private configuration with a random key. `yag --check` tests the backend. `--config`,
   `--version` and `--help` are new.
-- **Reasoning** from local models is passed on to Codex, Claude Code and the Playground.
+- **Reasoning** from local models is passed on to Codex, Claude Code and the Console.
 - **Images** work through the Responses and Anthropic Messages APIs.
-- **Console:** copy-ready settings for Claude Code and Codex, visible reasoning, and the
-  Host version. Desktop shows when a model is still reasoning.
+- **New Console,** built around the chat. It accepts text files and images, shows reasoning
+  and speed, and lets you stop, edit, retry, export and back up. Chats are saved in the
+  browser only if you ask.
+- **Every model shows where messages go:** this computer, your network or the internet.
+  Ollama's cloud models count as internet although Ollama answers locally, and the Console
+  asks before it sends anything there.
+- **Works without internet.** Fonts, icons and the manual are part of the Console. It can
+  explain how to add a model from a GGUF file or from another computer. See
+  [Working without internet](docs/operations/offline.md).
+- **Connect an app** writes the settings for Claude Code, Codex, Python, curl and other
+  apps, and creates a separate key for each.
+- Desktop shows when a model is still reasoning.
 - `/api/status` reports the version. `/api/capabilities` reports `image_input`, which
   replaces `multimodal`.
 - Reviewed model runs, encrypted provider aliases for Docker and durable request quotas

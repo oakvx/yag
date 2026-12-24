@@ -4,6 +4,8 @@ WORKDIR /src/console
 COPY console/package.json console/package-lock.json ./
 RUN npm ci
 COPY console/ ./
+# The Console contains its manual.
+COPY docs/ /src/docs/
 RUN npm run build
 
 FROM debian:bookworm-slim AS compile

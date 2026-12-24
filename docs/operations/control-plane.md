@@ -29,10 +29,10 @@ rejected. Work is cancelled during gateway shutdown. Job progress reports
 status, **not** invented download percentages or GPU utilization. Running
 model deletion/pulls depend on the Ollama runtime's behavior.
 
-In the Console's **Control** page, select an installed model to use it in
-the existing Playground, or enter a model ID to install/update it. Model
-selection affects the current Console chat session, not a global override
-for other clients.
+In the Console's **Models** page, press **Chat** next to an installed model to
+use it, or enter a model ID to install/update it. Model selection affects the
+current Console chat, not a global override for other clients. A model can also
+be [added without internet](offline.md).
 
 ## 2. Dynamic client keys
 

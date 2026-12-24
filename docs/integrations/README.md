@@ -26,7 +26,7 @@ result = client.chat.completions.create(
 print(result.choices[0].message.content)
 ```
 
-The Console's Integrations page generates a cURL example using the current browser origin and discovered model. Never put a real key into a committed example.
+The Console's **Connect an app** page writes this example, and one for curl, with your address and model. Never put a real key into a committed example.
 
 ## Anthropic Messages
 
@@ -49,7 +49,7 @@ Run the [opt-in real-model qualification script](live-model.md) or the [isolated
 
 ## Codex and Claude Code
 
-Setup, limits and tested versions: [Codex](codex.md) and [Claude Code](claude-code.md). The Console's Integrations page shows both configurations with your address and model.
+Setup, limits and tested versions: [Codex](codex.md) and [Claude Code](claude-code.md). The Console's **Connect an app** page shows both configurations with your address and model, and can create a separate key for each app.
 
 ## HTTP request interoperability
 

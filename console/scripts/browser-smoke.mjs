@@ -1,23 +1,77 @@
 #!/usr/bin/env node
 /**
- * Minimal real-browser regression check for the production-built YAG Console.
+ * Real-browser regression check for the production-built YAG Console.
  *
  * Uses Chromium's DevTools protocol and Node's built-in WebSocket; no test
- * framework or provider credentials are required. It checks offline navigation
- * and essential operator surfaces without invoking live administrative actions.
+ * framework is required. A small stand-in for the Host serves the built files
+ * with the real security policy, and the check fails if the page contacts any
+ * other address: the Console must work without internet.
  */
 import { spawn, spawnSync } from 'node:child_process'
+import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve, dirname } from 'node:path'
+import { extname, join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const previewUrl = 'http://127.0.0.1:4173'
+const policy = readFileSync(join(root, '../host/src/http/server.c'), 'utf8').match(/Content-Security-Policy: ([^\\]+)/)[1]
 const userData = mkdtempSync(join(tmpdir(), 'yag-console-browser-'))
-let server
 let chrome
 let socket
+
+/* The stand-in Host */
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
+const model = (id, here, https) => ({ id, object: 'model', yag_loopback_only: here, yag_remote_https: https, yag_dedicated: false })
+const replies = {
+  '/v1/models': { data: [model('cloud-model', false, true), model('home-model', true, false), model('lan-model', false, false)] },
+  '/api/status': { status: 'ok', version: '9.9.9', uptime_seconds: 90, active_connections: 1 },
+  '/api/routes': { data: [{ model: 'lan-model' }] },
+  '/api/admin/ollama/models': { models: [{ name: 'home-model', size: 5e8, capabilities: ['completion', 'tools'], details: { parameter_size: '1B' } }] },
+  '/api/admin/ollama/loaded': { models: [{ name: 'home-model', size_vram: 0, context_length: 65536 }] },
+  '/api/admin/ollama/jobs': { status: 'idle', model: '', upstream_http_status: 0 },
+  '/api/models/capabilities': { data: [], reviewed_runs: [] },
+  '/api/providers/status': { data: [{ kind: 'default', model: null, attempts: 3, successes: 2, failures: 1, bypassed: 0, fallbacks: 0, total_latency_ms: 900, prompt_tokens: 10, completion_tokens: 20, usage_samples: 2, circuit: 'closed', retry_after_seconds: 0 }] },
+  '/api/providers/pool': { resource_queue_wait_ms: 0, resource_waiting: 0, resource_rejections: 0, data: [{ index: 0, active_requests: 0, successes: 2, failures: 1, cooldown_seconds: 0, max_inflight: 0, max_requests_per_run: 0, vram_budget_mb: 0 }] },
+  '/api/system/resources': { cpu: { logical_cores_visible: 8, load_1: 0.5, utilization_percent: 25 }, memory: { visible_host_total_bytes: 16e9, visible_host_available_bytes: 8e9 }, gpu: { devices: [] } },
+  '/api/scheduler': { max_inference: 2, max_per_key: 0, queue_wait_ms: 0, active: 0, waiting: 0 },
+  '/api/admin/clients': { data: [{ id: 7, name: 'Studio', scope: 'inference+models', enabled: true, managed: true, accepted_requests: 4, rate_limited_requests: 0 }] },
+  '/api/admin/providers': { data: [], editable: true },
+  '/api/metrics': { chat_requests: 1, completions_requests: 0, embeddings_requests: 0, responses_requests: 0, anthropic_requests: 0, model_list_requests: 5, provider_check_requests: 0 },
+  '/api/clients': { data: [{ id: 'primary', scope: 'all', accepted_requests: 9, rate_limited_requests: 0 }], rate_limit_per_minute: 0 },
+}
+const chats = []
+let stopped = 0
+async function hostRequest(request, response) {
+  const path = request.url.split('?')[0]
+  const json = (status, value) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)) }
+  if (!/^\/(api|v1)\//.test(path)) {
+    try {
+      const file = path === '/' ? '/index.html' : path, body = readFileSync(join(root, 'dist', file))
+      response.writeHead(200, { 'Content-Type': types[extname(file)] || 'application/octet-stream', 'Content-Security-Policy': policy, 'X-Content-Type-Options': 'nosniff' })
+      return response.end(body)
+    } catch { response.writeHead(404); return response.end() }
+  }
+  const key = (request.headers.authorization || '').slice(7)
+  if (!['admin-key', 'limited-key'].includes(key)) return json(401, { error: { message: 'Unauthorized' } })
+  if (key === 'limited-key' && path.startsWith('/api/')) return json(403, { error: { message: 'Not permitted' } })
+  let body = ''
+  for await (const part of request) body += part
+  if (path === '/v1/chat/completions') {
+    const chat = JSON.parse(body), last = chat.messages.at(-1).content
+    chats.push(chat)
+    response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+    const send = (delta, extra = {}) => response.write('data: ' + JSON.stringify({ choices: [{ delta }], ...extra }) + '\n\n')
+    if (last.includes('keep going')) { send({ content: 'One moment' }); request.socket.on('close', () => stopped++); return }
+    send({ reasoning: 'Two columns are enough.' })
+    send({ content: '| Command | Use |\n| --- | --- |\n| ls | list |\n\n![tracker](https://example.com/pixel.png)' })
+    response.write('data: ' + JSON.stringify({ choices: [], usage: { completion_tokens: 12 } }) + '\n\n')
+    return response.end('data: [DONE]\n\n')
+  }
+  if (path === '/api/admin/clients' && request.method === 'POST') return json(201, { id: 8, api_key: 'new-app-key' })
+  return replies[path] ? json(200, replies[path]) : json(404, { error: { message: 'Not found' } })
+}
+const server = createServer((request, response) => void hostRequest(request, response))
 
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
 async function retry(action, description, timeout = 20000) {
@@ -30,8 +84,6 @@ async function retry(action, description, timeout = 20000) {
     } catch (error) {
       last = error
     }
-    if (server?.exitCode !== null && server?.exitCode !== undefined)
-      throw new Error('Vite preview exited before ' + description)
     if (chrome && chrome.exitCode !== null)
       throw new Error('Chromium exited before ' + description)
     await delay(100)
@@ -44,14 +96,8 @@ async function main() {
   const executable = candidates.find(name => spawnSync('which', [name], {stdio:'ignore'}).status === 0)
   if (!executable) throw new Error('A Chrome/Chromium browser is required for the UI smoke test')
 
-  server = spawn(process.execPath, [
-    resolve(root, 'node_modules/vite/bin/vite.js'), 'preview',
-    '--host', '127.0.0.1', '--port', '4173', '--strictPort'
-  ], { cwd: root, stdio: 'ignore' })
-  await retry(async () => {
-    const response = await fetch(previewUrl, {signal: AbortSignal.timeout(1000)})
-    return response.ok
-  }, 'built Vite preview')
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const origin = 'http://127.0.0.1:' + server.address().port
 
   chrome = spawn(executable, [
     '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
@@ -79,12 +125,20 @@ async function main() {
     socket.addEventListener('error', () => reject(new Error('DevTools connection refused')), {once:true})
   })
   const pending = new Map()
-  const exceptions = []
+  const problems = []
+  const outside = new Set()
   let serial = 0
   socket.addEventListener('message', event => {
     const packet = JSON.parse(event.data)
     if (packet.method === 'Runtime.exceptionThrown')
-      exceptions.push(packet.params.exceptionDetails.text)
+      problems.push(packet.params.exceptionDetails.exception?.description || packet.params.exceptionDetails.text)
+    // Refused keys are part of this check; a blocked file or script is not.
+    if (packet.method === 'Log.entryAdded' && packet.params.entry.level === 'error' && !/status of 40[13]/.test(packet.params.entry.text))
+      problems.push(packet.params.entry.text)
+    if (packet.method === 'Network.requestWillBeSent') {
+      const { url } = packet.params.request
+      if (!url.startsWith(origin + '/') && !/^(data|blob):/.test(url)) outside.add(url)
+    }
     const task = pending.get(packet.id)
     if (task) {
       pending.delete(packet.id)
@@ -105,51 +159,107 @@ async function main() {
       throw new Error('Browser JS evaluation failed: ' + response.exceptionDetails.text)
     return response.result.value
   }
-  const heading = () => evaluate("document.querySelector('main h1')?.textContent?.trim()")
-  const click = async label => {
-    const matched = await evaluate(`(() => {
-      const button = [...document.querySelectorAll('nav button')]
-        .find(element => element.textContent.trim() === ${JSON.stringify(label)});
-      if (!button) return false;
-      button.click();
-      return true;
-    })()`)
-    if (!matched) throw new Error('Missing navigation button ' + label)
-  }
-  const expectPage = async (navLabel, expectedHeading) => {
-    await click(navLabel)
-    await retry(async () => (await heading()) === expectedHeading,
-      navLabel + ' navigation')
-  }
+  const text = value => JSON.stringify(value)
+  const see = (expected, where = 'body') => retry(() =>
+    evaluate(`document.querySelector(${text(where)})?.textContent.includes(${text(expected)})`), text(expected) + ' in ' + where, 6000)
+    .catch(async error => { throw new Error(error.message + '. The page shows: ' + (await evaluate('document.body.innerText')).slice(0, 600) + problems.join('; ')) })
+  const click = (label, scope = 'body') => retry(() => evaluate(`(() => {
+    const found = [...document.querySelectorAll(${text(scope)} + ' :is(a, button, summary)')]
+      .find(item => !item.disabled && (item.getAttribute('aria-label') || item.textContent.trim()) === ${text(label)})
+    found?.click()
+    return !!found
+  })()`), 'control ' + text(label), 6000)
+  // React listens for the native event, so the value goes through the native setter.
+  const fill = (selector, value) => retry(() => evaluate(`(() => {
+    const field = document.querySelector(${text(selector)})
+    if (!field) return false
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, ${text(value)})
+    field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
+    return true
+  })()`), 'field ' + selector, 6000)
+  const check = (condition, message) => { if (!condition) throw new Error(message) }
+  const say = async message => { await fill('.composer textarea', message); await click('Send message') }
 
-  await send('Page.enable')
-  await send('Runtime.enable')
-  await send('Page.navigate', {url: previewUrl})
-  await retry(async () => (await heading()) === 'Overview', 'Overview heading')
-  if (!await evaluate("document.body.textContent.includes('Connect to your gateway')"))
-    throw new Error('Offline credential notice is missing')
+  for (const domain of ['Page', 'Runtime', 'Network', 'Log']) await send(domain + '.enable')
+  await send('Page.navigate', { url: origin })
 
-  await expectPage('Models', 'Models')
-  if (!await evaluate("document.body.textContent.includes('Model registry')"))
-    throw new Error('Model registry panel missing')
-  if (!await evaluate("document.body.textContent.includes('Connect to the gateway to view reviewed runs.')"))
-    throw new Error('Offline model report state missing')
-  await expectPage('Control', 'Central AI server')
-  if (!await evaluate("document.body.textContent.includes('LAN client keys')"))
-    throw new Error('Local client management panel missing')
-  await expectPage('Playground', 'Playground')
-  if (!await evaluate("!!document.querySelector('form.composer textarea')"))
-    throw new Error('Chat composer missing')
-  await expectPage('Integrations', 'Integrations')
-  if (!await evaluate("document.body.textContent.includes('export ANTHROPIC_BASE_URL=')"))
-    throw new Error('Claude Code configuration missing')
-  await expectPage('Settings', 'Settings')
-  if (!await evaluate("!!document.querySelector('input#api-key[type=password]')"))
-    throw new Error('Password-masked API credential field missing')
-  if (exceptions.length)
-    throw new Error('Uncaught errors in browser runtime: ' + exceptions.join('; '))
+  // Sign in
+  await see('Where is my key?')
+  check(await evaluate("document.querySelector('input#key').type === 'password'"), 'The key field must hide its value')
+  await fill('#key', 'wrong'); await click('Sign in')
+  await see('YAG does not know this key')
+  await fill('#key', 'admin-key'); await click('Sign in')
 
-  console.log('PASS: built Console loaded and offline Overview, Models, Control, Playground, Integrations, Settings navigated')
+  // Chat. The first model is on the internet, so it must not be the default.
+  await see('What do you want to work on?')
+  await see('Your messages go to a model server on this computer.')
+  await say('Compare two commands')
+  await see('list', '.answer table')
+  await see('Two columns are enough.', '.answer .reasoning')
+  await see('12 tokens', '.answer .tools')
+  check(chats.length === 1 && chats[0].model === 'home-model', 'The chat must use the model on this computer')
+  await see('(opens the internet)', '.answer')
+  check(await evaluate("!document.querySelector('.answer img')"), 'An answer must not load a remote picture')
+
+  // Nothing is saved until the person asks for it.
+  await send('Page.reload')
+  await see('What do you want to work on?')
+  await click('Save chats in this browser')
+  await say('Compare again')
+  await see('12 tokens', '.answer .tools')
+  await delay(900)
+  await send('Page.reload')
+  await click('Compare again', '.history')
+  await see('list', '.answer table')
+
+  // An answer can be stopped, and what already arrived stays.
+  await say('keep going')
+  await see('One moment')
+  await click('Stop the answer')
+  await see('You stopped this answer.')
+  await retry(() => stopped === 1, 'the closed request', 6000)
+  await click('Stop saving and erase saved chats'); await click('Erase saved chats', 'dialog')
+  await see('This chat disappears when you close the tab.')
+
+  // A model on the internet needs a yes, and a no sends nothing.
+  await click('New chat')
+  await fill('.model-choice select', 'cloud-model')
+  await see('Your messages leave your network')
+  const before = chats.length
+  await say('Private question')
+  await see('Send this chat to the internet?', 'dialog'); await click('Cancel', 'dialog')
+  await delay(200)
+  check(chats.length === before, 'A refused message was sent')
+  await click('Send message'); await click('Send to the internet', 'dialog')
+  await see('12 tokens', '.answer .tools')
+  check(chats.at(-1).model === 'cloud-model', 'The approved message did not reach the chosen model')
+
+  // The other pages
+  const open = async (label, heading) => { await click(label, 'aside nav'); await see(heading, 'main h1') }
+  await open('Models', 'Models')
+  await see('home-model', '.models'); await see('Internet', '.models .where.internet')
+  await click('From a GGUF file'); await see('ollama create my-model')
+  await open('Connect an app', 'Connect an app')
+  await see('CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1')
+  await click('Create a key for Claude Code'); await see("ANTHROPIC_AUTH_TOKEN='new-app-key'")
+  await click('Codex'); await see('wire_api = "responses"')
+  await open('Host', 'Host')
+  await see('8 cores'); await click('Keys', 'main'); await see('Studio'); await click('Servers', 'main'); await see('Main server')
+  await click('Requests', 'main'); await see('Administrator key'); await click('Backup', 'main'); await see('yag-backup.tar.gz')
+  await open('Manual', 'Working without internet')
+  await click('Codex', 'main nav'); await see('Codex', 'main h1')
+
+  // A key without administration rights can chat, and is not offered the Host.
+  await click('Sign out'); await fill('#key', 'limited-key'); await click('Sign in')
+  await see('What do you want to work on?')
+  await see('Limited key', 'aside')
+  check(await evaluate("![...document.querySelectorAll('aside nav a')].some(link => link.textContent.trim() === 'Host')"), 'A limited key must not see the Host page')
+
+  // The bundled fonts must load, or the policy or the build is wrong.
+  check(await evaluate("document.fonts.ready.then(fonts => [...fonts].some(font => font.status === 'loaded'))"), 'The bundled font did not load')
+  check(!problems.length, 'Errors in the browser: ' + problems.join('; '))
+  check(!outside.size, 'The Console contacted other addresses: ' + [...outside].join(', '))
+  console.log('PASS: sign-in, chat, saved chats, stop, internet consent, models, apps, host, manual and limited key; no request left the Host')
 }
 
 main().catch(error => {
@@ -158,7 +268,8 @@ main().catch(error => {
 }).finally(async () => {
   socket?.close()
   chrome?.kill()
-  server?.kill()
+  server.closeAllConnections()
+  server.close()
   // Wait for Chromium to stop writing its temporary profile. Without this
   // synchronization a passing smoke test can randomly fail with ENOTEMPTY.
   if (chrome && chrome.exitCode === null && chrome.signalCode === null) {

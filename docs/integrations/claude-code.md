@@ -10,7 +10,7 @@ text, reasoning, images, function tools and token usage, with streaming.
    first word, so 32,768 tokens is the practical minimum and 65,536 or more is better.
    With Ollama, set `OLLAMA_CONTEXT_LENGTH=65536` for the Ollama server; its default
    can be as low as 4,096 on computers with little VRAM.
-2. Copy the settings from the Console's **Integrations** page, or adapt these:
+2. Copy the settings from the Console's **Connect an app** page, or adapt these:
 
 ```sh
 export ANTHROPIC_BASE_URL='http://127.0.0.1:8080'   # no /v1 at the end
@@ -20,6 +20,7 @@ export ANTHROPIC_DEFAULT_OPUS_MODEL='YOUR_MODEL_ID'
 export ANTHROPIC_DEFAULT_SONNET_MODEL='YOUR_MODEL_ID'
 export ANTHROPIC_DEFAULT_HAIKU_MODEL='YOUR_MODEL_ID'
 export CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536         # the context of your server
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1   # works without internet
 claude
 ```
 

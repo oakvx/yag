@@ -9,7 +9,7 @@ reasoning, images and function tools, with streaming.
    Codex sends about 9,000 tokens of instructions and tool definitions before your
    first word. With Ollama, set `OLLAMA_CONTEXT_LENGTH=65536` for the Ollama server;
    its default can be as low as 4,096 on computers with little VRAM.
-2. Copy the settings from the Console's **Integrations** page into
+2. Copy the settings from the Console's **Connect an app** page into
    `~/.codex/config.toml`, or adapt these:
 
 ```toml
@@ -17,6 +17,7 @@ model = "YOUR_MODEL_ID"
 model_provider = "yag"
 model_context_window = 65536   # the context of your server
 web_search = "disabled"        # YAG has no server-side web search
+check_for_update_on_startup = false   # works without internet
 
 [model_providers.yag]
 name = "YAG"

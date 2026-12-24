@@ -262,11 +262,14 @@ static void asset(int fd,const yag_config *c,const char *uri) {
     else if(ext && !strcmp(ext,".js"))type="text/javascript; charset=utf-8";
     else if(ext && !strcmp(ext,".css"))type="text/css; charset=utf-8";
     else if(ext && !strcmp(ext,".svg"))type="image/svg+xml";
-    char h[512];int n=snprintf(h,sizeof h,
+    else if(ext && !strcmp(ext,".woff2"))type="font/woff2";
+    /* Built files carry a hash of their content in the name. */
+    const char *cache=!strncmp(rel,"/assets/",8)?"public, max-age=31536000, immutable":"no-cache";
+    char h[768];int n=snprintf(h,sizeof h,
         "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %ld\r\n"
-        "X-Content-Type-Options: nosniff\r\n"
-        "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'\r\n"
-        "Connection: close\r\n\r\n",type,len);
+        "Cache-Control: %s\r\nX-Content-Type-Options: nosniff\r\n"
+        "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'\r\n"
+        "Connection: close\r\n\r\n",type,len,cache);
     if(n>0 && (size_t)n<sizeof h && !send_all(fd,h,(size_t)n)) {
         char b[8192];size_t got;
         while((got=fread(b,1,sizeof b,f)))if(send_all(fd,b,got))break;

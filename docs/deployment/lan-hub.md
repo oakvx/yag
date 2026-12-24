@@ -358,7 +358,7 @@ exhaust VRAM; benchmark your hardware before increasing client count.
 ## Per-PC usage monitoring
 
 On the central machine, open `http://127.0.0.1:8080` and enter the
-**administrator key** from `.env.lan`. The Console's **Requests** page
+**administrator key** from `.env.lan`. In the Console, **Host** and **Requests**
 lists `primary`, `client-01`, `client-02`, etc., with aggregate accepted
 and rate-limited request counts. These labels correspond to the order
 of `YAG_EXTRA_API_KEYS` in the private configuration.

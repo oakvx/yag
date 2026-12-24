@@ -18,7 +18,9 @@ older Hosts without the flag are treated conservatively.
 
 This is **transport metadata**, not a guarantee that a loopback proxy never
 forwards to paid external APIs. A proxy on `127.0.0.1` can still make cloud
-requests. Maintain provider-side monetary limits and explicit per-client
+requests. Ollama does this for its cloud models: the Host treats model names
+ending in `:cloud` or `-cloud` as remote, and the Console also recognizes aliases
+from Ollama's own model list. Maintain provider-side monetary limits and explicit per-client
 permissions; do not treat this metadata as an invoice or egress firewall.
 
 ## Supported API base paths
@@ -68,10 +70,10 @@ On the **central YAG Host**:
 3. Restart the gateway process/container after changing environment
    variables. YAG must have loaded the key before a managed provider alias
    becomes usable.
-4. Locally open the operator Console and Provider Manager, then configure
+4. Locally open the Console, then **Host** and **Servers**, and configure
    the HTTPS base URL, credential alias `YAG_POOL_KEY_1`, and an **explicit
    list of model IDs** to offer through that backend.
-5. In the local Console, select **Dedicated model IDs** for a cloud backend and
+5. In the local Console, select **Only this server handles these models** for a cloud backend and
    supply at least one exact provider model identifier. Or add the backend with
    `--exclusive-models` in the CLI. This publishes its configured IDs in
    `GET /v1/models` and prevents fallback to Colibri's default Ollama
@@ -182,8 +184,8 @@ models, but **cannot invoke dedicated model IDs** configured with
 `/v1/*` inference endpoints before any upstream call. Primary and legacy
 `all` credentials remain privileged.
 
-To authorize a specific workstation, open the local **LAN client keys**
-section of the Console. Issue it a managed key with
+To authorize a specific workstation, open **Host** and **Keys** in the
+local Console. Issue it a managed key with
 `inference+models+dedicated` (or `inference+dedicated` when model discovery
 is not required). A managed client's scope can subsequently be changed from
 the same Console without changing its API key. Adding dedicated permission

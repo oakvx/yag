@@ -68,8 +68,8 @@ If the shell does not find `yag`, use `~/.local/bin/yag` or open a new login ses
 systemd, run `yag` in a terminal. Open <http://127.0.0.1:8080> and sign in with the
 key printed by `grep ^YAG_API_KEY= ~/.config/yag/yag.env`.
 
-**4. Connect an application.** The Console's **Integrations** page shows ready-to-copy settings
-with your address and model. For Claude Code they look like this:
+**4. Connect an application.** The Console's **Connect an app** page shows ready-to-copy settings
+with your address and model, and creates a key for each app. For Claude Code they look like this:
 
 ```sh
 export ANTHROPIC_BASE_URL='http://127.0.0.1:8080'
@@ -177,7 +177,7 @@ flowchart LR
 - **Responses API (stateless), used by Codex.** Text, reasoning, images, function tools and tool results, including namespaced tools, with semantic SSE events. Unsupported features are rejected explicitly; see [Responses support](docs/architecture/STATUS.md).
 - **Anthropic Messages, used by Claude Code.** Text, reasoning, images, function tools and tool results, streaming or not, with token usage and Anthropic-style errors. Accepts `Authorization: Bearer` or `x-api-key` with the YAG key.
 - **Setup.** `yag init` writes a private configuration, `yag --check` tests the backend, and the release archive contains a per-user installer with a systemd service.
-- **Console.** Served by the Host itself: session-only key entry, real status and model discovery, text chat with visible reasoning and cancellation, copy-ready settings for Claude Code, Codex and curl. The playground doesn't do tools — API clients handle those themselves.
+- **Console.** Served by the Host itself: chat with local models, files and images; a clear mark for every model that shows whether messages stay on the computer, stay on the network or reach the internet; model import from a file; copy-ready settings and separate keys for Claude Code, Codex and other apps; hardware and usage; and a built-in manual. It loads nothing from the internet. Chats are kept only in the browser, and only if you ask. The chat doesn't run tools — API clients handle those themselves.
 - **Hard limits, enforced.** Bounded request size, connection count, socket and upstream timeouts.
 - **Central AI Control Plane.** Local-only Console model downloads/deletion, persistent runtime LAN clients with immediate revocation, optional private administrator audit events, cgroup and optional Linux host-visible hardware metrics, FIFO inference scheduler and model-aware least-inflight replica pool with passive cooldowns, optional operator-estimated VRAM reservations and per-backend concurrency limits. Provider Manager supports local live replica editing, secure credential aliases and model discovery probes when a private provider store is configured. Operator CLI supports encrypted configuration backups and controlled updates. See [Control Plane operations](docs/operations/control-plane.md).
 - **Additional multimodal passthrough.** OpenAI-compatible image generation and binary audio speech endpoints (backend support required, not implemented by Ollama automatically).
@@ -247,7 +247,7 @@ The Console build is optional — API-only users can skip it. Generated assets a
 committed. Without `YAG_ASSETS`, the Host looks for `console/dist` in the working directory,
 then next to its executable.
 
-The Console's XMB category and item artwork comes from an MIT-licensed community
+The website's XMB category and item artwork comes from an MIT-licensed community
 pack of XMB icons, converted to vector outlines for this repository. Provenance and
 the conversion steps are recorded in `third_party/xmb-icons`.
 
@@ -329,6 +329,7 @@ existing-host mode instead.
 [Full LAN server deployment and client onboarding](docs/deployment/lan-hub.md).
 [Control Plane APIs, resource limits, managed provider editing, encrypted backups and replica management](docs/operations/control-plane.md).
 [Manual BYOK OpenAI-compatible cloud providers (OpenRouter, Gemini and others)](docs/operations/cloud-providers.md).
+[Working without internet: installation, models and apps](docs/operations/offline.md).
 [Private administrative audit log: configuration and limitations](docs/operations/admin-audit.md).
 
 ## Ollama / Colibri quickstart
