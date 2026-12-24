@@ -11,6 +11,9 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
+/// Bytes in one message. Long enough for a full answer sent back as context.
+const MESSAGE_LIMIT: usize = 131_072;
+
 #[derive(Default)]
 struct AppState {
     active: Mutex<HashMap<String, CancellationToken>>,
@@ -108,6 +111,13 @@ async fn response_error(response: reqwest::Response) -> String {
         _ => "Request failed",
     };
     format!("HTTP {}: {}", status.as_u16(), detail)
+}
+
+/// Removing a saved value leaves its text in the free space of the web view's
+/// database. This removes the stored files, and the page then writes back what stays.
+#[tauri::command]
+fn erase_storage(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.clear_all_browsing_data().map_err(|_| "Cannot erase the stored files".to_string())
 }
 
 #[tauri::command]
@@ -226,7 +236,7 @@ async fn run_chat(
     if messages.is_empty() || messages.len() > 80
         || messages.iter().any(|m| {
             !matches!(m.role.as_str(), "system" | "user" | "assistant")
-                || m.content.is_empty() || m.content.len() > 32768
+                || m.content.is_empty() || m.content.len() > MESSAGE_LIMIT
         })
     {
         return Err("Conversation exceeds the supported message limits".into());
@@ -393,7 +403,7 @@ async fn download_update(app: tauri::AppHandle, tag: String) -> Result<String, S
 pub fn run() {
     tauri::Builder::default()
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![list_models, stream_chat, cancel_chat, start_relay, stop_relay, discover_hosts, check_updates, download_update])
+        .invoke_handler(tauri::generate_handler![list_models, stream_chat, cancel_chat, start_relay, stop_relay, discover_hosts, check_updates, download_update, erase_storage])
         .run(tauri::generate_context!())
         .expect("failed to launch YAG Desktop");
 }

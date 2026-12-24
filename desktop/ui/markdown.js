@@ -38,6 +38,10 @@
     if (last < input.length) target.append(document.createTextNode(input.slice(last)))
   }
 
+  const cells = line => line.trim().replace(/^\||\|$/g, '').split('|').map(cell => cell.trim())
+  const startsTable = (lines, index) => /\|/.test(lines[index]) &&
+    /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[index + 1] || '') && /\|/.test(lines[index + 1])
+
   function render(target, text) {
     target.replaceChildren()
     const lines = String(text).split(/\r?\n/)
@@ -55,7 +59,7 @@
         const header = document.createElement('div')
         header.className = 'code-header'
         const label = document.createElement('span')
-        label.textContent = fence[1] || 'text'
+        label.textContent = fence[1]
         const copy = document.createElement('button')
         copy.type = 'button'
         copy.textContent = 'Copy'
@@ -63,7 +67,7 @@
         copy.addEventListener('click', () => {
           navigator.clipboard.writeText(code.join('\n')).then(
             () => { copy.textContent = 'Copied' },
-            () => { copy.textContent = 'Unavailable' }
+            () => { copy.textContent = 'Not allowed' }
           )
         })
         header.append(label, copy)
@@ -76,12 +80,41 @@
         continue
       }
       if (!line.trim()) { index++; continue }
-      const heading = /^(#{1,3})\s+(.+)$/.exec(line)
+      const heading = /^(#{1,6})\s+(.+)$/.exec(line)
       if (heading) {
-        const h = document.createElement('h' + (heading[1].length + 2))
+        const h = document.createElement('h' + Math.min(heading[1].length + 2, 6))
         inline(h, heading[2])
         target.append(h)
         index++
+        continue
+      }
+      if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) { target.append(document.createElement('hr')); index++; continue }
+      if (/^>/.test(line)) {
+        const quote = document.createElement('blockquote')
+        const quoted = []
+        while (index < lines.length && /^>/.test(lines[index])) quoted.push(lines[index++].replace(/^>\s?/, ''))
+        inline(quote, quoted.join('\n'))
+        target.append(quote)
+        continue
+      }
+      if (startsTable(lines, index)) {
+        const box = document.createElement('div')
+        box.className = 'table'
+        const table = document.createElement('table')
+        const columns = cells(line).length
+        for (let row = 0; index < lines.length && /\|/.test(lines[index]); index++, row++) {
+          if (row === 1) continue
+          const tr = document.createElement('tr')
+          const values = cells(lines[index])
+          for (let column = 0; column < columns; column++) {
+            const cell = document.createElement(row ? 'td' : 'th')
+            inline(cell, values[column] || '')
+            tr.append(cell)
+          }
+          table.append(tr)
+        }
+        box.append(table)
+        target.append(box)
         continue
       }
       const list = /^(\s*[-*]|\s*\d+\.)\s+(.+)$/.exec(line)
@@ -102,7 +135,8 @@
       const p = document.createElement('p')
       const paragraph = []
       while (index < lines.length && lines[index].trim() &&
-          !/^```/.test(lines[index]) && !/^#{1,3}\s+/.test(lines[index]) &&
+          !/^```/.test(lines[index]) && !/^#{1,6}\s+/.test(lines[index]) &&
+          !/^>/.test(lines[index]) && !startsTable(lines, index) &&
           !/^(\s*[-*]|\s*\d+\.)\s+/.test(lines[index])) {
         paragraph.push(lines[index++])
       }

@@ -47,3 +47,12 @@ test('links are strictly HTTPS and marked with noopener', () => {
   assert.equal(links.length, 1)
   assert.equal(links[0].rel, 'noopener noreferrer')
 })
+test('builds tables, quotes and rules, and leaves a lone pipe as text', () => {
+  const {render, created} = setup()
+  const root = node('root')
+  render(root, '| A | B |\n|---|:-:|\n| 1 | **2** |\n| 3 |\n\n> quoted\n> again\n\n---\n\na | b\nplain')
+  assert.deepEqual(root.children.map(n => n.tag), ['div', 'blockquote', 'hr', 'p'])
+  assert.equal(created.filter(n => n.tag === 'th').length, 2)
+  assert.equal(created.filter(n => n.tag === 'td').length, 4)
+  assert.equal(created.some(n => n.tag === 'strong'), true)
+})

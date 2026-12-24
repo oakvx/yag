@@ -1,762 +1,621 @@
 'use strict'
 
-// Renderer has no network, filesystem or shell permissions. All YAG HTTP
-// requests are issued by the native Rust bridge with certificate verification.
-const tauri = window.__TAURI__
-const invoke = tauri.core.invoke
-const Channel = tauri.core.Channel
+// This page has no network, file or shell access. The native bridge makes every
+// request, checks certificates and records nothing.
+const { core, app } = window.__TAURI__
 const Workspace = window.YagWorkspace
 const Models = window.YagModels
-const Setup = window.YagSetup
+const Contacts = window.YagContacts
 const Markdown = window.YagMarkdown
+const ADDRESS = 'yag.desktop.url'
+const AUTO_UPDATES = 'yag.desktop.autoUpdateCheck.v1'
 
-const el = (id) => document.getElementById(id)
+const el = id => document.getElementById(id)
 const state = {
-  url: '',
-  apiKey: '', // Never written to localStorage, files or console output.
-  models: [],
-  model: '',
-  messages: [],
-  requestId: null,
-  running: false,
-  usage: null,
-  online: false,
-  conversations: Workspace.load(),
-  activeChatId: null,
-  temperature: 0.7,
-  maxTokens: 4096,
-  systemPrompt: '',
-  relay: null,
-  cloudConsent: new Set(), // In-memory only; no implicit cross-session consent.
-  updateInfo: null,
-  updateDismissed: null,
-  updateChecking: false,
-  setupStep: 'closed',
-  setupStarted: false
+  view: 'connect', url: '', key: '', // The key is never written anywhere.
+  models: [], model: '', chats: Workspace.load(), chatId: null, messages: [],
+  requestId: null, thinking: false, tokens: 0,
+  temperature: 0.7, maxTokens: 4096, instructions: '',
+  relay: null, update: null, checking: false,
+  allowed: new Set() // Models outside the network that you accepted, until you disconnect.
+}
+const running = () => state.requestId !== null
+const current = () => state.models.find(model => model.id === state.model)
+
+function native(command, args) {
+  Contacts.record(command, args)
+  if (state.view === 'preferences') queueMicrotask(renderContacts)
+  return core.invoke(command, args)
 }
 
-
-function saveActive() {
-  if (!state.activeChatId) return
-  const record = state.conversations.find(c => c.id === state.activeChatId)
-  if (!record) return
-  record.messages = state.messages.map(m => ({ role: m.role, content: m.content }))
-  record.model = state.model
-  record.updated = Date.now()
-  const first = record.messages.find(m => m.role === 'user')
-  if (record.title === 'New conversation' && first) record.title = first.content.slice(0, 60)
-  state.conversations.sort((a, b) => b.updated - a.updated)
-  if (state.conversations.length > Workspace.limits.chats) state.conversations.length = Workspace.limits.chats
-  if (Workspace.enabled() && !Workspace.save(state.conversations)) {
-    showError('Local conversation storage is full. Free space or disable history in Preferences.')
-  }
-  renderConversations()
+/* Building blocks */
+function icon(name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  const use = document.createElementNS('http://www.w3.org/2000/svg', 'use')
+  svg.setAttribute('class', 'i')
+  svg.setAttribute('aria-hidden', 'true')
+  use.setAttribute('href', '#i-' + name)
+  svg.append(use)
+  return svg
 }
-function ensureChat() {
-  if (state.activeChatId) return
-  const record = Workspace.makeChat(state.url, state.model)
-  state.activeChatId = record.id
-  state.conversations.unshift(record)
-  renderConversations()
+function make(tag, props = {}, ...children) {
+  const node = document.createElement(tag)
+  for (const [name, value] of Object.entries(props)) {
+    if (value === undefined || value === false) continue
+    if (name === 'click') node.addEventListener('click', value)
+    else node.setAttribute(name, value === true ? '' : value)
+  }
+  if (tag === 'button' && !props.type) node.type = 'button'
+  node.append(...children)
+  return node
 }
-function renderConversations() {
-  const root = el('conversationList')
-  root.replaceChildren()
-  const query = el('chatSearch').value.toLocaleLowerCase().trim()
-  const matching = state.conversations.filter(c => c.host === state.url &&
-    (c.title.toLocaleLowerCase().includes(query) || c.model.toLocaleLowerCase().includes(query) ||
-     c.messages.some(m => m.content.toLocaleLowerCase().includes(query))))
-  if (!matching.length) {
-    const p = document.createElement('p')
-    p.className = 'conversation-placeholder'
-    p.textContent = state.url ? 'No conversations on this host.' : 'Connect to a YAG Host first.'
-    root.append(p)
+function placeMark(place) {
+  const mark = make('span', { class: 'place', 'data-place': place })
+  if (place !== 'stays') mark.append(icon(place === 'internet' ? 'globe' : 'unknown'))
+  return mark
+}
+function notice(id, text, calm = false) {
+  const node = el(id)
+  node.classList.toggle('bad', !calm)
+  ;(node.querySelector('span') || node).textContent = text || ''
+  node.hidden = !text
+}
+async function copy(text, button) {
+  const label = [...button.childNodes]
+  let worked = true
+  try { await navigator.clipboard.writeText(text) } catch { worked = false }
+  button.replaceChildren(icon(worked ? 'check' : 'close'), ...(button.classList.contains('icon') ? [] : [worked ? 'Copied' : 'Not allowed']))
+  setTimeout(() => button.replaceChildren(...label), 1400)
+}
+/** Resolves to null when cancelled, otherwise to true or to the text typed. */
+function ask({ title, body = '', action, danger = false, value }) {
+  const dialog = el('ask'), input = el('askInput'), text = typeof value === 'string'
+  el('askTitle').textContent = title
+  el('askBody').textContent = body
+  el('askBody').hidden = !body
+  el('askAction').textContent = action
+  el('askAction').classList.toggle('danger', danger)
+  input.hidden = !text
+  input.value = text ? value : ''
+  dialog.returnValue = ''
+  dialog.showModal()
+  if (text) input.select()
+  return new Promise(resolve => dialog.addEventListener('close', () =>
+    resolve(dialog.returnValue === 'yes' ? (text ? input.value.trim() : true) : null), { once: true }))
+}
+/** Says what happened and what to do, instead of repeating the technical message. */
+function explain(error, url = state.url) {
+  const text = String(error?.message || error), host = Models.hostName(url)
+  if (/^HTTP 401/.test(text)) return 'YAG does not know this key. Copy the whole value, without spaces.'
+  if (/^HTTP 403/.test(text)) return 'This key is not allowed to do that. Ask for one that can chat and list models.'
+  if (/^HTTP 429/.test(text)) return 'YAG is busy or this key reached its limit. Try again in a moment.'
+  if (/^HTTP 50[234]/.test(text)) return 'YAG answers, but the model server behind it does not.'
+  if (/^Cannot (reach YAG|start inference)/.test(text)) {
+    return host === 'this computer' ? 'No answer from YAG on this computer. Check that it is running.'
+      : `No answer from ${host}. Check that YAG is running there and that this computer trusts its certificate.`
   }
-  for (const chat of matching) {
-    const row = document.createElement('div')
-    row.className = 'conversation-row' + (chat.id === state.activeChatId ? ' active' : '')
-    const main = document.createElement('button')
-    main.type = 'button'
-    main.className = 'conversation-main'
-    const title = document.createElement('strong')
-    title.textContent = chat.title || 'Conversation'
-    const detail = document.createElement('small')
-    detail.textContent = chat.model
-    main.append(title, detail)
-    main.disabled = state.running
-    main.addEventListener('click', () => {
-      if (state.running || chat.id === state.activeChatId) return
-      if (!state.models.some(m => m.id === chat.model)) {
-        showError('That model is no longer offered by this server.')
-        return
-      }
-      saveActive()
-      state.activeChatId = chat.id
-      state.model = chat.model
-      state.messages = chat.messages.map(m => ({ ...m }))
-      state.usage = null
-      el('usageText').textContent = 'Saved conversation'
-      renderModels()
-      renderConversations()
-      renderMessages()
-      setStatus(state.online)
-    })
-    const rename = document.createElement('button')
-    rename.type = 'button'
-    rename.className = 'conversation-action'
-    rename.title = 'Rename conversation'
-    rename.textContent = '✎'
-    rename.disabled = state.running
-    rename.addEventListener('click', () => {
-      const name = window.prompt('Rename conversation', chat.title)
-      if (name === null || !name.trim()) return
-      chat.title = name.trim().slice(0, 100)
-      Workspace.save(state.conversations)
-      renderConversations()
-    })
-    const del = document.createElement('button')
-    del.type = 'button'
-    del.className = 'conversation-action'
-    del.title = 'Delete conversation'
-    del.textContent = '×'
-    del.disabled = state.running
-    del.addEventListener('click', () => {
-      if (!window.confirm('Permanently delete this conversation from this device?')) return
-      state.conversations = state.conversations.filter(c => c.id !== chat.id)
-      if (state.activeChatId === chat.id) {
-        state.activeChatId = null
-        state.messages = []
-        renderMessages()
-      }
-      Workspace.save(state.conversations)
-      renderConversations()
-    })
-    row.append(main, rename, del)
-    root.append(row)
-  }
+  if (/^(Conversation exceeds|HTTP 413)/.test(text)) return 'This chat is too long to send again. Start a new one.'
+  return text
 }
 
-function showError(message) {
-  const banner = el('errorBanner')
-  banner.textContent = message
-  banner.hidden = !message
+/* Views */
+function show(view) {
+  state.view = view
+  closeMenus()
+  el('consent').hidden = true // It names the model and the chat you were looking at.
+  el('sidebar').hidden = !state.url
+  for (const name of ['connect', 'chat', 'preferences']) el(name + 'View').hidden = name !== view
+  if (view === 'preferences') renderPreferences()
+  if (view === 'chat') { renderChat(); el('prompt').focus() }
+  if (view === 'connect') el(el('address').value ? 'key' : 'address').focus()
 }
-function connectionError(message) {
-  el('connectionError').textContent = message
-  el('connectionError').hidden = !message
-}
-function renderSetup() {
-  const step = state.setupStep
-  el('setupWelcome').hidden = step !== 'welcome'
-  el('setupFinish').hidden = step !== 'done'
-  el('connectionCopy').hidden = step === 'welcome' || step === 'done'
-  el('connectForm').hidden = step === 'welcome' || step === 'done'
-  el('dialogTitle').textContent = step === 'welcome' ? 'Welcome to YAG' :
-    (step === 'done' ? 'Setup complete' : 'Connect to YAG')
-}
-function openDialog() {
-  state.setupStep = 'connect'
-  state.setupStarted = false
-  renderSetup()
-  el('serverUrl').value = state.url || localStorage.getItem('yag.desktop.url') || ''
-  el('apiKey').value = state.apiKey
-  connectionError('')
-  el('connectionDialog').hidden = false
-  el('serverUrl').focus()
-}
-function openFirstRun() {
-  state.setupStarted = true
-  state.setupStep = 'welcome'
-  renderSetup()
-  el('connectionDialog').hidden = false
-  el('setupBegin').focus()
-}
-function closeDialog() {
-  el('connectionDialog').hidden = true
-  state.setupStep = 'closed'
-  state.setupStarted = false
-  renderSetup()
-}
-function setStatus(online) {
-  state.online = online
-  el('connectionIndicator').classList.toggle('online', online)
-  el('statusPill').classList.toggle('online', online)
-  el('statusPill').textContent = online ? 'CONNECTED' : 'OFFLINE'
-  el('statusText').textContent = online ? 'Ready for inference' : 'Disconnected'
-  el('serverLabel').textContent = online ? new URL(state.url).host : 'Not connected'
-  el('serverHint').textContent = online ? 'YAG Host' : 'Select a YAG host'
-  el('currentModel').textContent = state.model || 'Select a model'
-  el('prompt').disabled = !online || !state.model || state.running
-  el('prompt').placeholder = online ? 'Ask ' + (state.model || 'a model') + ' anything…' : 'Connect to a server to begin…'
-  el('composerHint').textContent = state.running ? 'Generating on YAG Host…' : (state.model ? 'Enter to send · Shift+Enter for new line' : 'Select a model to start chatting')
-  el('sendButton').disabled = !online || !state.model || state.running
-  el('sendButton').hidden = state.running
-  el('stopButton').hidden = !state.running
-  el('refreshButton').disabled = !online || state.running
-  el('newChatButton').disabled = state.running
-  el('copyChatButton').disabled = state.messages.length === 0 || state.running
-  el('disconnectButton').disabled = state.running
-  updateRelayDisplay()
-}
-function selectModel(id) {
-  if (state.running || !state.models.some(model => model.id === id)) return
-  if (state.model !== id) clearConversation()
-  state.model = id
-  renderModels()
-  setStatus(true)
-  el('prompt').focus()
-}
-function renderModels() {
-  const root = el('models')
-  root.replaceChildren()
-  if (!state.models.length) {
-    const p = document.createElement('p')
-    p.className = 'muted model-placeholder'
-    p.textContent = state.url ? 'No models reported by the server. Ask the host administrator to install one.' : 'Connect to a YAG server to discover its models.'
-    root.append(p)
-    return
-  }
-  const pinned = Models.favorites(state.url)
-  const visible = Models.filter(state.models, el('modelSearch').value, pinned)
-  if (!visible.length) {
-    const p = document.createElement('p')
-    p.className = 'muted model-placeholder'
-    p.textContent = 'No matching models. Clear the search to view all models.'
-    root.append(p)
-    return
-  }
-  visible.forEach((model) => {
-    const row = document.createElement('div')
-    row.className = 'model-row'
+const leavePreferences = () => show(state.url ? 'chat' : 'connect')
 
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = 'model-item' + (model.id === state.model ? ' active' : '')
-    button.setAttribute('role', 'option')
-    button.setAttribute('aria-selected', String(model.id === state.model))
-    button.disabled = state.running
-    const icon = document.createElement('span')
-    icon.className = 'model-icon'
-    icon.textContent = 'AI'
-    const meta = document.createElement('span')
-    meta.style.minWidth = '0'
-    const name = document.createElement('strong')
-    name.textContent = model.id
-    name.title = model.id
-    const label = document.createElement('small')
-    label.textContent = model.yag_remote_https ? 'External HTTPS · may incur charges' :
-      (model.yag_dedicated ? 'Dedicated provider · verify costs' :
-        (model.yag_loopback_only ? 'Loopback upstream · local proxy' :
-          'Unverified destination · review egress'))
-    meta.append(name, label)
-    button.append(icon, meta)
-    button.addEventListener('click', () => selectModel(model.id))
-    const star = document.createElement('button')
-    star.type = 'button'
-    star.className = 'model-favorite' + (pinned.includes(model.id) ? ' pinned' : '')
-    star.textContent = pinned.includes(model.id) ? '★' : '☆'
-    star.title = pinned.includes(model.id) ? 'Remove from favorites' : 'Add to favorites'
-    star.setAttribute('aria-label', star.title + ': ' + model.id)
-    star.setAttribute('aria-pressed', String(pinned.includes(model.id)))
-    star.addEventListener('click', () => {
-      if (!Models.toggle(state.url, model.id)) {
-        showError('Could not save model favorites on this device.')
-        return
-      }
-      renderModels()
-      el('modelSearch').focus()
-    })
-    row.append(button, star)
-    root.append(row)
-  })
-}
-function renderMessages() {
-  const root = el('messages')
-  root.replaceChildren()
-  el('emptyState').hidden = state.messages.length > 0
-  for (const message of state.messages) {
-    const article = document.createElement('article')
-    article.className = 'message ' + message.role
-    const avatar = document.createElement('div')
-    avatar.className = 'message-avatar'
-    avatar.textContent = message.role === 'assistant' ? 'Y' : 'U'
-    const body = document.createElement('div')
-    const header = document.createElement('div')
-    header.className = 'message-header'
-    header.textContent = message.role === 'assistant' ? state.model : 'You'
-    const text = document.createElement('div')
-    text.className = 'message-content'
-    Markdown.render(text, message.content)
-    if (state.running && message === state.messages[state.messages.length - 1] && message.role === 'assistant') {
-      text.classList.add('typing-caret')
-    }
-    body.append(header, text)
-    article.append(avatar, body)
-    root.append(article)
-  }
-  el('chat').scrollTop = el('chat').scrollHeight
-}
-function clearConversation() {
-  saveActive()
-  state.activeChatId = null
-  state.messages = []
-  state.usage = null
-  el('usageText').textContent = 'No requests yet'
-  showError('')
-  renderMessages()
-  renderConversations()
-}
-async function refreshModels() {
-  if (!state.url || !state.apiKey || state.running) return
-  el('refreshButton').disabled = true
-  try {
-    const models = await invoke('list_models', { url: state.url, apiKey: state.apiKey })
-    state.models = models
-    if (!models.some((model) => model.id === state.model)) {
-      clearConversation()
-      state.model = models.length ? models[0].id : ''
-    }
-    renderModels()
-    setStatus(true)
-    showError('')
-  } catch (error) {
-    showError(String(error))
-    // Never silently reuse a stale inventory when authentication has failed.
-    state.models = []
-    state.model = ''
-    renderModels()
-    setStatus(false)
-  }
-}
+/* Connection */
 async function connect(event) {
   event.preventDefault()
-  if (state.running) return
-  const url = el('serverUrl').value.trim()
-  const apiKey = el('apiKey').value.trim()
-  const button = el('connectButton')
+  const url = Models.address(el('address').value), key = el('key').value.trim(), button = el('connectButton')
+  if (!url || !key) {
+    notice('connectError', url ? 'Enter the key.' : 'Enter the address of your YAG.')
+    return el(url ? 'key' : 'address').focus()
+  }
+  el('address').value = url
+  notice('connectError')
   button.disabled = true
   button.textContent = 'Connecting…'
-  connectionError('')
   try {
-    const models = await invoke('list_models', { url, apiKey })
-    const changed = state.url !== url || state.apiKey !== apiKey
-    if (changed && state.relay) await stopRelay()
-    if (changed) {
-      state.cloudConsent.clear()
-      saveActive()
-      state.activeChatId = null
-    }
-    state.url = url
-    state.apiKey = apiKey
-    state.models = models
-    state.model = models.some((model) => model.id === state.model) ? state.model : (models[0]?.id || '')
-    if (changed) clearConversation()
-    renderConversations()
-    // Only the non-secret server address is remembered.
-    localStorage.setItem('yag.desktop.url', url)
-    el('modelSearch').value = ''
-    renderModels()
-    setStatus(true)
-    if (state.setupStep === 'connect' && state.setupStarted) {
-      state.setupStep = Setup.transition('connect', 'authenticated')
-      el('setupHostName').textContent = new URL(state.url).host
-      el('setupModelName').textContent = state.model || 'No models installed yet'
-      Setup.markComplete(localStorage)
-      renderSetup()
-      el('setupDone').focus()
-    } else {
-      closeDialog()
-      el('prompt').focus()
-    }
-    showError('')
+    state.models = await native('list_models', { url, apiKey: key })
+    Object.assign(state, { url, key, model: firstModel(url) })
+    localStorage.setItem(ADDRESS, url) // Not secret. The key is not saved.
+    el('key').value = ''
+    startChat()
   } catch (error) {
-    connectionError(String(error))
+    notice('connectError', explain(error, url))
   } finally {
     button.disabled = false
-    button.replaceChildren(document.createTextNode('Connect & discover models '))
-    const arrow = document.createElement('span')
-    arrow.textContent = '↗'
-    button.append(arrow)
+    button.textContent = 'Connect'
   }
+}
+/** Prefers a pinned model, then one that stays with the Host. */
+function firstModel(url) {
+  const pinned = Models.favorites(url), list = Models.filter(state.models, '', pinned)
+  const staying = list.filter(model => Models.place(model) === 'stays')
+  return (list.find(model => pinned.includes(model.id)) || staying[0] || list[0])?.id || ''
 }
 async function disconnect() {
-  if (state.running) return
-  if (state.relay) await stopRelay()
-  saveActive()
-  state.url = ''
-  state.apiKey = ''
-  state.activeChatId = null
-  state.model = ''
-  state.models = []
-  state.cloudConsent.clear()
-  el('modelSearch').value = ''
-  el('apiKey').value = ''
-  clearConversation()
-  renderModels()
-  setStatus(false)
-  closeDialog()
+  if (running()) return
+  if (state.relay) await toggleRelay()
+  keepChat()
+  Object.assign(state, { url: '', key: '', models: [], model: '', chatId: null, messages: [] })
+  state.allowed.clear()
+  show('connect')
 }
-async function sendMessage(event) {
-  event.preventDefault()
-  if (state.running || !state.model || !state.apiKey) return
-  const content = el('prompt').value.trim()
-  if (!content) return
-  // A managed external HTTPS model can send prompts and tool content outside
-  // the LAN. Confirm once per server/model in volatile session memory.
-  const currentModel = state.models.find(item => item.id === state.model)
-  if (currentModel && (!currentModel.yag_loopback_only ||
-      currentModel.yag_remote_https || currentModel.yag_dedicated)) {
-    const consentId = state.url + '|' + state.model
-    if (!state.cloudConsent.has(consentId)) {
-      if (!window.confirm('YAG cannot confirm this model stays on the local Host. The route may use an external provider and incur charges. Continue for this session?')) return
-      state.cloudConsent.add(consentId)
-    }
-  }
-  if (state.messages.length >= 78) {
-    showError('Conversation limit reached. Start a new conversation.')
-    return
-  }
-  showError('')
-  ensureChat()
-  state.messages.push({ role: 'user', content })
-  const requestMessages = state.messages.map((message) => ({ role: message.role, content: message.content }))
-  if (state.systemPrompt.trim()) requestMessages.unshift({role: 'system', content: state.systemPrompt.trim()})
-  const assistant = { role: 'assistant', content: '' }
-  state.messages.push(assistant)
-  el('prompt').value = ''
-  state.running = true
-  const requestId = crypto.randomUUID()
-  state.requestId = requestId
-  setStatus(true)
-  renderModels()
-  renderMessages()
-  const channel = new Channel()
-  channel.onmessage = (event) => {
-    if (state.requestId !== requestId) return
-    if (event.kind === 'thinking' && !assistant.content) {
-      const node = el('messages').lastElementChild?.querySelector('.message-content')
-      if (node) node.textContent = 'Reasoning…'
-    } else if (event.kind === 'delta' && typeof event.text === 'string') {
-      assistant.content += event.text
-      const node = el('messages').lastElementChild?.querySelector('.message-content')
-      if (node) Markdown.render(node, assistant.content)
-      el('chat').scrollTop = el('chat').scrollHeight
-    } else if (event.kind === 'usage') {
-      state.usage = event
-      el('usageText').textContent = 'INPUT ' + event.prompt_tokens + ' · OUTPUT ' + event.completion_tokens + ' TOKENS'
-    }
-  }
+async function findHosts() {
+  const button = el('findHosts'), list = el('foundHosts')
+  button.disabled = true
+  list.textContent = 'Looking for YAG on your network…'
   try {
-    await invoke('stream_chat', {
-      url: state.url, apiKey: state.apiKey, model: state.model,
-      messages: requestMessages, requestId, onEvent: channel,
-      temperature: state.temperature, maxTokens: state.maxTokens
-    })
-  } catch (error) {
-    const message = String(error)
-    if (message !== 'Generation stopped') showError(message)
-    if (!assistant.content) state.messages.pop()
-  } finally {
-    if (state.requestId === requestId) {
-      state.requestId = null
-      state.running = false
-      saveActive()
-      setStatus(true)
-      renderModels()
-      renderMessages()
-      el('prompt').focus()
-    }
-  }
+    const hosts = await native('discover_hosts')
+    list.replaceChildren(...hosts.map(host => make('button', { class: 'small', click: () => {
+      el('address').value = host.url
+      list.replaceChildren()
+      el('key').focus()
+    } }, host.name.replace(/\._yag\._tcp\.local\.?$/, ''), make('small', {}, new URL(host.url).host))))
+    if (!hosts.length) list.textContent = 'None found. YAG shows up here only if its owner announces it; you can type the address instead.'
+  } catch (error) { list.textContent = explain(error) }
+  button.disabled = false
 }
-async function stopGeneration() {
-  if (state.requestId) {
-    el('stopButton').disabled = true
-    try { await invoke('cancel_chat', { requestId: state.requestId }) }
-    catch (error) { showError(String(error)) }
-    finally { el('stopButton').disabled = false }
-  }
+async function refreshModels() {
+  try {
+    state.models = await native('list_models', { url: state.url, apiKey: state.key })
+    if (!current()) { state.model = firstModel(state.url); if (state.messages.length) startChat() }
+    notice('problem')
+  } catch (error) { closeMenus(); notice('problem', explain(error)) }
+  renderChat()
 }
 
-function openSettings() {
-  el('saveHistory').checked = Workspace.enabled()
+/* Chats */
+const titleOf = messages => messages.length ? messages[0].content.trim().split('\n')[0].slice(0, 60) : ''
+function keepChat() {
+  if (!state.messages.length) return
+  let chat = state.chats.find(item => item.id === state.chatId)
+  if (!chat) {
+    chat = Workspace.makeChat(state.url, state.model)
+    state.chatId = chat.id
+    state.chats.unshift(chat)
+  }
+  chat.messages = state.messages.map(message => ({ ...message }))
+  chat.model = state.model
+  chat.updated = Date.now()
+  if (chat.title === 'New chat') chat.title = titleOf(state.messages)
+  state.chats.sort((a, b) => b.updated - a.updated)
+  state.chats.length = Math.min(state.chats.length, Workspace.limits.chats)
+  if (Workspace.enabled() && !Workspace.save(state.chats)) notice('problem', 'This computer could not save your chats. Free some space or delete old chats.')
+}
+function startChat() {
+  if (running()) return
+  Object.assign(state, { chatId: null, messages: [], tokens: 0 })
+  notice('problem')
+  show('chat')
+}
+function openChat(chat) {
+  if (running()) return
+  const known = state.models.some(model => model.id === chat.model)
+  Object.assign(state, { chatId: chat.id, messages: chat.messages.map(message => ({ ...message })), tokens: 0 })
+  state.model = known ? chat.model : firstModel(state.url)
+  if (!known) state.allowed.delete(state.model) // These messages were written for another model.
+  notice('problem', known ? '' : `${chat.model} is no longer on this YAG. Your next message goes to ${state.model || 'the model you choose'}.`, true)
+  show('chat')
+}
+async function renameChat(chat) {
+  const title = await ask({ title: 'Rename chat', action: 'Rename', value: chat.title })
+  if (!title) return
+  chat.title = title.slice(0, 100)
+  Workspace.save(state.chats)
+  renderChats()
+}
+async function deleteChat(chat) {
+  if (!await ask({ title: 'Delete this chat?', body: `“${chat.title}” will be deleted from this computer.`, action: 'Delete', danger: true })) return
+  state.chats = state.chats.filter(item => item.id !== chat.id)
+  Workspace.save(state.chats)
+  if (state.chatId === chat.id) startChat()
+  else renderChats()
+}
+/** Deletes the stored files too: a deleted value can stay readable inside them. */
+async function eraseStorage() {
+  const kept = { ...localStorage }
+  try {
+    await native('erase_storage')
+    await new Promise(resolve => setTimeout(resolve, 500)) // The system erases in the background.
+  } catch {
+    notice('problem', 'The chats are deleted, but this computer may keep traces of them until it reuses the space.')
+  }
+  for (const [name, value] of Object.entries(kept)) if (localStorage.getItem(name) === null) localStorage.setItem(name, value)
+}
+async function setSaving(on) {
+  if (!on && !await ask({ title: 'Stop saving chats?', body: 'The saved copies are deleted from this computer. Open chats stay until you close the app.', action: 'Stop and delete copies', danger: true })) return renderSaving()
+  try {
+    Workspace.setEnabled(on)
+    if (on) { keepChat(); if (!Workspace.save(state.chats)) throw Error() }
+  } catch {
+    try { Workspace.setEnabled(false) } catch { /* Storage is unavailable, so nothing was saved. */ }
+    notice('problem', 'This computer could not save your chats.')
+  }
+  renderSaving()
+  if (!on) await eraseStorage()
+}
+async function eraseChats() {
+  if (!await ask({ title: 'Delete all chats?', body: 'Every chat on this computer is deleted, with every YAG you used.', action: 'Delete all', danger: true })) return
+  Object.assign(state, { chats: [], chatId: null, messages: [] })
+  Workspace.save(state.chats)
+  renderChats()
+  await eraseStorage()
+}
+function renderSaving() {
+  const on = Workspace.enabled()
+  el('saveChats').checked = on
+  el('keepText').textContent = on ? 'Chats are saved on this computer.' : 'Chats disappear when you close the app.'
+  el('keepButton').textContent = on ? 'Stop' : 'Save them here'
+}
+function renderChats() {
+  const query = el('chatSearch').value.trim().toLocaleLowerCase()
+  const mine = state.chats.filter(chat => chat.host === state.url)
+  const found = mine.filter(chat => !query || chat.title.toLocaleLowerCase().includes(query) ||
+    chat.messages.some(message => message.content.toLocaleLowerCase().includes(query)))
+  el('chatSearch').hidden = mine.length < 8 && !query
+  el('chatList').replaceChildren(...found.map(chat => make('div', { class: 'chat-row' + (chat.id === state.chatId && state.view === 'chat' ? ' current' : '') },
+    make('button', { class: 'open', title: chat.title, 'aria-current': chat.id === state.chatId ? 'true' : undefined, disabled: running(), click: () => openChat(chat) }, chat.title),
+    make('button', { class: 'icon', title: 'Rename', 'aria-label': 'Rename ' + chat.title, disabled: running(), click: () => renameChat(chat) }, icon('rename')),
+    make('button', { class: 'icon', title: 'Delete', 'aria-label': 'Delete ' + chat.title, disabled: running(), click: () => deleteChat(chat) }, icon('delete')))))
+  if (!found.length) el('chatList').append(make('p', { class: 'none' }, query ? 'No chat contains this.' : 'Your chats appear here.'))
+  renderSaving()
+}
+
+/* Route, models and messages */
+function closeMenus(focus) {
+  for (const name of ['host', 'model']) {
+    if (focus && !el(name + 'Menu').hidden) el(name + 'Stop').focus()
+    el(name + 'Menu').hidden = true
+    el(name + 'Stop').setAttribute('aria-expanded', 'false')
+  }
+}
+function toggleMenu(name) {
+  const open = el(name + 'Menu').hidden
+  closeMenus()
+  if (!open) return
+  el(name + 'Menu').hidden = false
+  el(name + 'Stop').setAttribute('aria-expanded', 'true')
+  if (name === 'model') { el('modelSearch').value = ''; renderModels(); el('modelSearch').focus() }
+}
+const placeText = (place, host) => ({
+  stays: `Stays on ${host}`, internet: 'Leaves your network', unknown: 'May leave your network'
+})[place]
+function renderRoute() {
+  const model = current(), place = model ? Models.place(model) : 'stays', host = Models.hostName(state.url), route = el('route')
+  route.dataset.place = place
+  route.classList.toggle('busy', running())
+  el('hostName').textContent = host === 'this computer' ? 'YAG' : host
+  el('hostTitle').textContent = 'Connected to ' + host
+  el('hostAddress').textContent = `${state.url}. The key is only in memory.`
+  el('modelName').textContent = state.model || 'No model'
+  el('modelPlace').replaceWith(Object.assign(placeMark(place), { id: 'modelPlace' }))
+  el('modelStop').disabled = running() || !state.models.length
+  el('disconnectButton').disabled = running()
+  el('placeLine').replaceChildren(...(model && state.messages.length ? [placeMark(place), placeText(place, host)] : []))
+}
+function renderModels() {
+  const pinned = Models.favorites(state.url), host = Models.hostName(state.url)
+  const found = Models.filter(state.models, el('modelSearch').value, pinned), list = el('modelList')
+  list.replaceChildren()
+  for (const place of ['stays', 'unknown', 'internet']) {
+    const group = found.filter(model => Models.place(model) === place)
+    if (!group.length) continue
+    list.append(make('h3', {}, placeText(place, host)))
+    for (const model of group) {
+      const star = pinned.includes(model.id), chosen = model.id === state.model
+      list.append(make('div', { class: 'model-row', 'data-model': model.id },
+        make('button', { class: 'open', title: model.id, 'aria-current': chosen ? 'true' : undefined, click: () => selectModel(model) }, placeMark(place), make('span', {}, model.id), ...(chosen ? [icon('check')] : [])),
+        make('button', { class: 'icon star', title: star ? 'Unpin' : 'Pin to the top', 'aria-label': (star ? 'Unpin ' : 'Pin ') + model.id, 'aria-pressed': String(star), click: () => {
+          if (!Models.toggle(state.url, model.id)) notice('problem', 'You can pin up to 20 models.')
+          renderModels()
+        } }, icon('star'))))
+    }
+  }
+  if (!found.length) list.append(make('p', { class: 'fine' }, 'No model has this name.'))
+  markModel(0)
+}
+function markModel(index) {
+  const rows = [...el('modelList').querySelectorAll('.model-row')]
+  rows.forEach((row, at) => row.classList.toggle('active', at === index))
+  rows[index]?.scrollIntoView({ block: 'nearest' })
+}
+/** Earlier messages never follow you to a model outside the network. */
+function selectModel(model) {
+  if (running()) return
+  const moved = state.messages.length > 0 && model.id !== state.model && Models.place(model) !== 'stays'
+  state.model = model.id
+  if (moved) startChat()
+  else show('chat')
+  if (moved) notice('problem', 'A new chat, so that the earlier messages stay where they were.', true)
+}
+function renderWelcome() {
+  const model = current(), host = Models.hostName(state.url), box = el('welcome')
+  box.hidden = state.messages.length > 0
+  if (!model) {
+    return box.replaceChildren(make('h1', {}, 'This YAG has no models yet.'), make('p', {}, `Add one in the YAG Console on ${host}, then look again.`),
+      make('button', { class: 'small', click: refreshModels }, 'Look again'))
+  }
+  const place = Models.place(model)
+  box.replaceChildren(make('h1', {}, ...(place === 'stays' ? ['What you write stays on ', make('span', { class: 'name' }, host + '.')]
+    : place === 'internet' ? ['What you write goes over the internet to ', make('span', { class: 'name' }, model.id + '.')]
+    : ['What you write may leave your network.'])))
+}
+function renderMessage(message, last) {
+  if (message.role === 'user') {
+    const failed = last && !running()
+    return make('article', { class: 'user' }, make('div', { class: 'bubble' }, message.content),
+      ...(failed ? [make('button', { class: 'quiet', click: tryAgain }, icon('retry'), 'Try again')] : []))
+  }
+  const text = make('div', { class: 'prose' })
+  if (last && running() && !message.content) {
+    text.className = 'waiting'
+    text.textContent = state.thinking ? 'Thinking…' : `Waiting for ${state.model}…`
+    return make('article', { class: 'answer' }, text)
+  }
+  Markdown.render(text, message.content)
+  const node = make('article', { class: 'answer' }, text)
+  if (last && running()) return node
+  node.append(make('footer', {},
+    make('button', { class: 'quiet', click: event => copy(message.content, event.currentTarget) }, icon('copy'), 'Copy'),
+    ...(last ? [make('button', { class: 'quiet', click: tryAgain }, icon('retry'), 'Try again')] : []),
+    make('span', {}, (message.model || '') + (last && state.tokens ? `, ${state.tokens} tokens` : ''))))
+  return node
+}
+function renderMessages() {
+  const last = state.messages.length - 1
+  el('messages').replaceChildren(...state.messages.map((message, at) => renderMessage(message, at === last)))
+  el('scroll').scrollTop = el('scroll').scrollHeight
+}
+let frame = 0
+/** Redraws only the answer that is arriving, and follows it unless you scrolled up. */
+function renderArriving() {
+  frame ||= requestAnimationFrame(() => {
+    frame = 0
+    if (!running()) return
+    const scroll = el('scroll'), follow = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 90
+    el('messages').lastElementChild?.replaceWith(renderMessage(state.messages.at(-1), true))
+    if (follow) scroll.scrollTop = scroll.scrollHeight
+  })
+}
+function renderChat() {
+  el('chatView').classList.toggle('empty', !state.messages.length)
+  el('chatTitle').textContent = titleOf(state.messages)
+  el('chatTitle').hidden = !state.messages.length
+  el('prompt').disabled = !state.model
+  el('prompt').placeholder = state.model ? `Write to ${state.model}` : ''
+  el('sendButton').hidden = running()
+  el('stopButton').hidden = !running()
+  el('sendButton').disabled = !state.model || !el('prompt').value.trim()
+  el('newChat').disabled = running()
+  el('copyChat').hidden = !state.messages.length || running()
+  renderRoute()
+  renderWelcome()
+  renderMessages()
+  renderChats()
+}
+function resizePrompt() {
+  const prompt = el('prompt')
+  prompt.style.height = 'auto'
+  prompt.style.height = prompt.scrollHeight + 'px'
+  el('sendButton').disabled = !state.model || !prompt.value.trim()
+}
+
+/* Asking */
+function send(event) {
+  event?.preventDefault()
+  const content = el('prompt').value.trim(), model = current()
+  if (running() || !content || !model) return
+  if (state.messages.length >= Workspace.limits.messages - 2) return notice('problem', 'This chat is full. Start a new one.')
+  withConsent(() => {
+    state.messages.push({ role: 'user', content })
+    el('prompt').value = ''
+    resizePrompt()
+    answer()
+  })
+}
+function tryAgain() {
+  withConsent(() => {
+    if (state.messages.at(-1).role === 'assistant') state.messages.pop()
+    answer()
+  })
+}
+let consented = null
+/** Nothing goes to a model that may be outside the network until you say so. */
+function withConsent(action) {
+  const model = current(), place = Models.place(model), what = state.messages.length ? 'This whole chat' : 'Your message'
+  if (!model) return
+  if (place === 'stays' || state.allowed.has(model.id)) return action()
+  el('consentText').textContent = place === 'internet'
+    ? `${model.id} runs on the internet. ${what} will leave your network, and its provider may charge you.`
+    : `YAG cannot tell where ${model.id} runs. ${what} may leave your network, and a provider may charge you.`
+  consented = action
+  el('consent').hidden = false
+  el('consentCancel').focus()
+}
+async function answer() {
+  if (running()) return
+  const messages = state.messages.map(({ role, content }) => ({ role, content }))
+  if (state.instructions.trim()) messages.unshift({ role: 'system', content: state.instructions.trim() })
+  const reply = { role: 'assistant', content: '', model: state.model }, requestId = crypto.randomUUID(), channel = new core.Channel()
+  state.messages.push(reply)
+  Object.assign(state, { requestId, thinking: false, tokens: 0 })
+  notice('problem')
+  channel.onmessage = event => {
+    if (state.requestId !== requestId) return
+    if (event.kind === 'thinking') state.thinking = true
+    else if (event.kind === 'delta' && typeof event.text === 'string') reply.content += event.text
+    else if (event.kind === 'usage') state.tokens = event.completion_tokens
+    renderArriving()
+  }
+  renderChat()
+  let problem = ''
+  try {
+    await native('stream_chat', { url: state.url, apiKey: state.key, model: state.model, messages, requestId, onEvent: channel, temperature: state.temperature, maxTokens: state.maxTokens })
+  } catch (error) {
+    if (String(error) !== 'Generation stopped') problem = explain(error)
+  }
+  if (!reply.content) state.messages.pop()
+  state.requestId = null
+  if (!problem && !reply.content && state.thinking) problem = 'The model used its whole answer to think. Raise the longest answer in Preferences.'
+  notice('problem', problem)
+  keepChat()
+  if (state.view === 'chat') { renderChat(); el('prompt').focus() } else renderChats()
+}
+async function stop() {
+  if (!running()) return
+  try { await native('cancel_chat', { requestId: state.requestId }) } catch (error) { notice('problem', explain(error)) }
+}
+
+/* Preferences */
+function renderContacts() {
+  const contacts = Contacts.list()
+  el('contacts').replaceChildren(contacts.length
+    ? make('table', {}, make('tr', {}, ...['Address', 'For', 'Times'].map(name => make('th', { scope: 'col' }, name))),
+      ...contacts.map(({ address, purpose, times }) => make('tr', {}, make('td', {}, address), make('td', {}, purpose), make('td', {}, String(times)))))
+    : make('p', { class: 'fine' }, 'Nothing.'))
+}
+function renderPreferences() {
+  renderSaving()
+  renderChats()
+  renderContacts()
+  renderRelay()
   el('temperature').value = state.temperature
   el('temperatureValue').value = state.temperature.toFixed(1)
   el('maxTokens').value = state.maxTokens
-  el('systemPrompt').value = state.systemPrompt
-  el('settingsDialog').hidden = false
+  el('instructions').value = state.instructions
+  el('preferencesView').scrollTop = 0
 }
-function closeSettings() { el('settingsDialog').hidden = true }
-function updateRelayDisplay() {
+function renderRelay() {
+  el('relayButton').textContent = state.relay ? 'Close local address' : 'Open local address'
+  el('relayButton').disabled = !state.url
+  el('relayExternal').disabled = !!state.relay
   el('relayDetails').hidden = !state.relay
-  el('startRelay').disabled = !state.online || !state.apiKey || !!state.relay
-  el('stopRelay').disabled = !state.relay
-  el('relayCloudAccess').disabled = !!state.relay
-  if (state.relay) {
-    el('relayUrl').textContent = state.relay.url + '/v1'
-    el('relayKey').textContent = state.relay.token
-  } else {
-    el('relayUrl').textContent = ''
-    el('relayKey').textContent = ''
-  }
+  el('relayUrl').textContent = state.relay ? state.relay.url + '/v1' : ''
+  el('relayKey').textContent = state.relay?.token || ''
 }
-async function stopRelay() {
-  try {
-    await invoke('stop_relay')
-    state.relay = null
-    // Reconsent is required each time a relay is started.
-    el('relayCloudAccess').checked = false
-  } catch (error) {
-    el('relayError').hidden = false
-    el('relayError').textContent = String(error)
-  } finally { updateRelayDisplay() }
-}
-async function startRelay() {
-  if (!state.online || !state.apiKey || state.relay) return
-  const allowExternal = el('relayCloudAccess').checked
-  if (allowExternal && !window.confirm(
-    'Allow local programs holding the relay token to access dedicated or paid external AI providers? These requests may incur charges and leave your LAN.'
-  )) {
-    el('relayCloudAccess').checked = false
+async function toggleRelay() {
+  const allowExternal = el('relayExternal').checked
+  notice('relayProblem')
+  if (!state.relay && allowExternal && !await ask({ title: 'Include models that may leave your network?', body: 'Any program that has the local key can then send messages to outside providers, and you may be charged.', action: 'Include them' })) {
+    el('relayExternal').checked = false
     return
   }
-  el('relayError').hidden = true
-  el('startRelay').disabled = true
   try {
-    state.relay = await invoke('start_relay', {url: state.url, apiKey: state.apiKey, allowExternal})
+    if (state.relay) { await native('stop_relay'); state.relay = null; el('relayExternal').checked = false }
+    else state.relay = await native('start_relay', { url: state.url, apiKey: state.key, allowExternal })
   } catch (error) {
-    el('relayError').textContent = String(error)
-    el('relayError').hidden = false
+    notice('relayProblem', /^No relay-eligible/.test(String(error)) ? 'No model is certain to stay on your network. Turn on the option above to include the others.' : explain(error))
   }
-  updateRelayDisplay()
+  renderRelay()
 }
-async function discoverHosts() {
-  const button = el('discoverButton')
-  button.disabled = true
-  el('discoveryStatus').textContent = 'Searching for advertised servers…'
-  el('discoveryResults').replaceChildren()
+async function checkUpdates() {
+  if (state.checking) return
+  state.checking = true
+  el('checkUpdates').disabled = true
+  el('updateStatus').textContent = 'Asking GitHub…'
   try {
-    const hosts = await invoke('discover_hosts')
-    el('discoveryStatus').textContent = hosts.length ? 'Select a host:' : 'No YAG mDNS advertisements found.'
-    for (const host of hosts) {
-      const button = document.createElement('button')
-      button.className = 'discovery-result'
-      button.type = 'button'
-      const name = document.createElement('strong')
-      name.textContent = host.name
-      const address = document.createElement('small')
-      address.textContent = host.url
-      button.append(name, address)
-      button.addEventListener('click', () => {
-        el('serverUrl').value = host.url
-        el('discoveryStatus').textContent = 'Selected. Verify the TLS certificate and provide your client API key.'
-      })
-      el('discoveryResults').append(button)
-    }
-  } catch (error) {
-    el('discoveryStatus').textContent = String(error)
-  } finally { button.disabled = false }
+    const update = state.update = await native('check_updates')
+    const ready = update.update_available && update.download_supported
+    el('updateStatus').textContent = !update.update_available ? `You have the latest version (${update.latest}).`
+      : ready ? `${update.latest} is available.` : `${update.latest} is available, but not for this kind of computer.`
+    el('downloadUpdate').hidden = !ready
+    el('copyRelease').hidden = false
+    el('updateNotice').hidden = !update.update_available
+    el('updateNotice').querySelector('span').textContent = `${update.latest} is available`
+  } catch (error) { el('updateStatus').textContent = explain(error) }
+  state.checking = false
+  el('checkUpdates').disabled = false
+}
+async function downloadUpdate() {
+  el('downloadUpdate').disabled = true
+  el('updateStatus').textContent = 'Downloading and checking the file…'
+  try { el('updateStatus').textContent = `Saved to ${await native('download_update', { tag: state.update.latest })}. Close YAG, then open it to install.` }
+  catch (error) { el('updateStatus').textContent = 'Not downloaded: ' + explain(error) }
+  el('downloadUpdate').disabled = false
 }
 
-el('copyChatButton').addEventListener('click', async () => {
-  if (!state.messages.length || state.running) return
-  const transcript = state.messages.map(message =>
-    '## ' + (message.role === 'assistant' ? state.model : 'User') +
-    '\n\n' + message.content
-  ).join('\n\n---\n\n')
-  try {
-    await navigator.clipboard.writeText(transcript)
-    el('copyChatButton').textContent = 'Copied'
-    setTimeout(() => { el('copyChatButton').textContent = 'Copy chat' }, 1500)
-  } catch {
-    showError('Clipboard access denied. Check operating-system permissions.')
-  }
-})
-const updateSetting = 'yag.desktop.autoUpdateCheck.v1'
-el('autoCheckUpdates').checked = localStorage.getItem(updateSetting) === 'true'
-
-function showUpdateResult(release) {
-  state.updateInfo = release
-  const newer = release.update_available
-  const supported = release.download_supported
-  el('updateStatus').textContent = 'Installed: ' + release.current +
-    ' · Latest published: ' + release.latest + ' (' + release.channel + ')' +
-    (newer ? (supported ? ' · Update available' : ' · Update available, but no compatible installer for this CPU') : ' · Up to date')
-  el('downloadUpdate').hidden = !newer || !supported
-  el('copyReleaseLink').hidden = false
-  const visible = newer && state.updateDismissed !== release.latest
-  el('updateBanner').hidden = !visible
-  if (visible) el('updateBannerText').textContent = 'YAG ' + release.latest + ' is available for review.'
-}
-
-async function checkForUpdates() {
-  if (state.updateChecking) return
-  state.updateChecking = true
-  const button = el('checkUpdates')
-  button.disabled = true
-  el('updateStatus').textContent = 'Checking published GitHub Releases…'
-  try {
-    const release = await invoke('check_updates')
-    showUpdateResult(release)
-  } catch (error) {
-    el('updateStatus').textContent = 'Update check failed: ' + String(error)
-  } finally {
-    button.disabled = false
-    state.updateChecking = false
-  }
-}
-
-el('checkUpdates').addEventListener('click', checkForUpdates)
-el('autoCheckUpdates').addEventListener('change', () => {
-  try {
-    if (el('autoCheckUpdates').checked) {
-      localStorage.setItem(updateSetting, 'true')
-      checkForUpdates()
-    } else {
-      localStorage.removeItem(updateSetting)
-    }
-  } catch {
-    el('autoCheckUpdates').checked = false
-    el('updateStatus').textContent = 'Could not save update preference.'
-  }
-})
-el('reviewUpdate').addEventListener('click', openSettings)
-el('dismissUpdate').addEventListener('click', () => {
-  state.updateDismissed = state.updateInfo?.latest || null
-  el('updateBanner').hidden = true
-})
-el('copyReleaseLink').addEventListener('click', async () => {
-  if (!state.updateInfo) return
-  try {
-    await navigator.clipboard.writeText(state.updateInfo.url)
-    el('updateStatus').textContent = 'Release page link copied. ' + state.updateInfo.url
-  } catch {
-    el('updateStatus').textContent = 'Clipboard unavailable. Release page: ' + state.updateInfo.url
-  }
-})
-el('downloadUpdate').addEventListener('click', async () => {
-  const release = state.updateInfo
-  if (!release?.update_available || !release.download_supported) return
-  const button = el('downloadUpdate')
-  button.disabled = true
-  el('updateStatus').textContent = 'Downloading and verifying SHA-256 integrity…'
-  try {
-    const location = await invoke('download_update', { tag: release.latest })
-    el('updateStatus').textContent = 'Verified installer saved to ' + location +
-      '. Verify GitHub Sigstore provenance before manually installing this unsigned package.'
-  } catch (error) {
-    el('updateStatus').textContent = 'Download blocked: ' + String(error)
-  } finally {
-    button.disabled = false
-  }
-})
-el('setupBegin').addEventListener('click', () => {
-  state.setupStep = Setup.transition(state.setupStep, 'begin')
-  renderSetup()
-  el('serverUrl').value = state.url || localStorage.getItem('yag.desktop.url') || ''
-  el('serverUrl').focus()
-  // LAN discovery is user-triggered, never a hidden background scan.
-  discoverHosts()
-})
-el('setupSkip').addEventListener('click', closeDialog)
-el('setupDone').addEventListener('click', () => {
-  closeDialog()
-  el('prompt').focus()
-})
-el('settingsButton').addEventListener('click', openSettings)
-el('closeSettingsButton').addEventListener('click', closeSettings)
-el('settingsDialog').addEventListener('click', event => {
-  if (event.target === el('settingsDialog')) closeSettings()
-})
-el('temperature').addEventListener('input', () => {
-  state.temperature = Number(el('temperature').value)
-  el('temperatureValue').value = state.temperature.toFixed(1)
-})
-el('maxTokens').addEventListener('change', () => {
-  const number = Number(el('maxTokens').value)
-  state.maxTokens = Number.isInteger(number) && number >= 64 && number <= 8192 ? number : 4096
-  el('maxTokens').value = state.maxTokens
-})
-el('systemPrompt').addEventListener('change', () => {
-  state.systemPrompt = el('systemPrompt').value.slice(0, 4000)
-})
-el('saveHistory').addEventListener('change', () => {
-  try {
-    Workspace.setEnabled(el('saveHistory').checked)
-    if (Workspace.enabled()) {
-      saveActive()
-      if (!Workspace.save(state.conversations)) showError('Could not persist local history.')
-    } else showError('')
-  } catch {
-    el('saveHistory').checked = false
-    showError('Could not change local history settings.')
-  }
-})
-el('clearHistory').addEventListener('click', () => {
-  if (!window.confirm('Delete every locally saved conversation on this device?')) return
-  state.conversations = []
-  state.activeChatId = null
-  state.messages = []
-  try { Workspace.setEnabled(false); el('saveHistory').checked = false } catch {}
-  renderMessages()
-  renderConversations()
-})
-el('startRelay').addEventListener('click', startRelay)
-el('stopRelay').addEventListener('click', stopRelay)
-el('discoverButton').addEventListener('click', discoverHosts)
-el('copyRelayKey').addEventListener('click', () => {
-  if (state.relay) navigator.clipboard.writeText(state.relay.token).catch(() => {
-    el('relayError').textContent = 'Clipboard access denied'
-    el('relayError').hidden = false
-  })
-})
-
-el('modelSearch').addEventListener('input', renderModels)
-el('modelSearch').addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
+/* Wiring */
+const on = (id, event, action) => el(id).addEventListener(event, action)
+on('connectForm', 'submit', connect)
+on('useThisComputer', 'click', () => { el('address').value = 'http://127.0.0.1:8080'; el('key').focus() })
+on('findHosts', 'click', findHosts)
+on('connectPreferences', 'click', () => show('preferences'))
+on('preferencesButton', 'click', () => show('preferences'))
+on('updateNotice', 'click', () => { show('preferences'); el('checkUpdates').scrollIntoView({ block: 'center' }) })
+on('closePreferences', 'click', leavePreferences)
+on('newChat', 'click', startChat)
+on('chatSearch', 'input', renderChats)
+on('keepButton', 'click', () => setSaving(!Workspace.enabled()))
+on('saveChats', 'change', () => setSaving(el('saveChats').checked))
+on('eraseChats', 'click', eraseChats)
+on('hostStop', 'click', () => toggleMenu('host'))
+on('modelStop', 'click', () => toggleMenu('model'))
+on('disconnectButton', 'click', disconnect)
+on('refreshModels', 'click', refreshModels)
+on('modelSearch', 'input', renderModels)
+on('modelSearch', 'keydown', event => {
+  const rows = [...el('modelList').querySelectorAll('.model-row')], at = rows.findIndex(row => row.classList.contains('active'))
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault()
-    const matched = Models.filter(state.models, el('modelSearch').value, Models.favorites(state.url))
-    if (matched.length) selectModel(matched[0].id)
-  } else if (event.key === 'Escape') {
-    el('modelSearch').value = ''
-    renderModels()
-    el('modelSearch').blur()
-  }
-})
-el('chatSearch').addEventListener('input', renderConversations)
-el('newSidebarChat').addEventListener('click', clearConversation)
-el('serverButton').addEventListener('click', openDialog)
-el('emptyConnectButton').addEventListener('click', openDialog)
-el('closeDialogButton').addEventListener('click', closeDialog)
-el('connectForm').addEventListener('submit', connect)
-el('disconnectButton').addEventListener('click', disconnect)
-el('refreshButton').addEventListener('click', refreshModels)
-el('newChatButton').addEventListener('click', clearConversation)
-el('chatForm').addEventListener('submit', sendMessage)
-el('stopButton').addEventListener('click', stopGeneration)
-el('prompt').addEventListener('keydown', (event) => {
-  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
+    markModel(Math.max(0, Math.min(rows.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))))
+  } else if (event.key === 'Enter' && rows[at]) {
     event.preventDefault()
-    el('chatForm').requestSubmit()
+    selectModel(state.models.find(model => model.id === rows[at].dataset.model))
   }
 })
-document.addEventListener('keydown', (event) => {
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k' &&
-      el('connectionDialog').hidden && el('settingsDialog').hidden) {
-    event.preventDefault()
-    el('modelSearch').focus()
-    el('modelSearch').select()
-    return
+on('copyChat', 'click', event => copy(state.messages.map(message =>
+  `## ${message.role === 'user' ? 'You' : message.model || state.model}\n\n${message.content}`).join('\n\n'), event.currentTarget))
+on('composer', 'submit', send)
+on('stopButton', 'click', stop)
+on('prompt', 'input', () => { el('consent').hidden = true; resizePrompt() })
+on('prompt', 'keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) send(event) })
+on('consentSend', 'click', () => { state.allowed.add(state.model); el('consent').hidden = true; consented() })
+on('consentCancel', 'click', () => { el('consent').hidden = true; el('prompt').focus() })
+el('problem').querySelector('button').addEventListener('click', () => notice('problem'))
+on('temperature', 'input', () => { state.temperature = Number(el('temperature').value); el('temperatureValue').value = state.temperature.toFixed(1) })
+on('maxTokens', 'change', () => {
+  const tokens = Math.round(Number(el('maxTokens').value))
+  el('maxTokens').value = state.maxTokens = tokens ? Math.min(8192, Math.max(64, tokens)) : 4096
+})
+on('instructions', 'input', () => { state.instructions = el('instructions').value })
+on('relayButton', 'click', toggleRelay)
+on('autoUpdates', 'change', () => {
+  if (!el('autoUpdates').checked) return localStorage.removeItem(AUTO_UPDATES)
+  localStorage.setItem(AUTO_UPDATES, 'true')
+  checkUpdates()
+})
+on('checkUpdates', 'click', checkUpdates)
+on('downloadUpdate', 'click', downloadUpdate)
+on('copyRelease', 'click', event => copy(state.update.url, event.currentTarget))
+on('askCancel', 'click', () => el('ask').close(''))
+for (const button of document.querySelectorAll('[data-copy]')) button.addEventListener('click', () => copy(el(button.dataset.copy).textContent, button))
+document.addEventListener('pointerdown', event => { if (!event.target.closest('.menu, #hostStop, #modelStop')) closeMenus() })
+document.addEventListener('keydown', event => {
+  if (el('ask').open) return
+  if (event.key === 'Escape') {
+    if (!el('hostMenu').hidden || !el('modelMenu').hidden) return closeMenus(true)
+    if (state.view === 'preferences') return leavePreferences()
+    el('consent').hidden = true
   }
-  if (event.key === 'Escape' && !el('connectionDialog').hidden) closeDialog()
-  if (event.key === 'Escape' && !el('settingsDialog').hidden) closeSettings()
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey || !state.url) return
+  const action = { k: () => { if (state.view !== 'chat') show('chat'); if (state.models.length && !running()) toggleMenu('model') }, n: startChat, ',': () => show('preferences') }[event.key.toLowerCase()]
+  if (action) { event.preventDefault(); action() }
 })
-el('connectionDialog').addEventListener('click', (event) => {
-  if (event.target === el('connectionDialog')) closeDialog()
-})
-renderModels()
-renderMessages()
-setStatus(false)
-renderConversations()
-if (Setup.shouldWelcome(localStorage)) openFirstRun()
-else openDialog()
-if (el('autoCheckUpdates').checked) checkForUpdates()
+
+el('address').value = localStorage.getItem(ADDRESS) || ''
+el('autoUpdates').checked = localStorage.getItem(AUTO_UPDATES) === 'true'
+localStorage.removeItem('yag.desktop.setupComplete.v1') // Left by versions with a setup assistant.
+app.getVersion().then(version => { el('version').textContent = 'YAG Desktop ' + version }, () => {})
+renderSaving()
+show('connect')
+if (el('autoUpdates').checked) checkUpdates()

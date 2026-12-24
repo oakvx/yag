@@ -7,6 +7,7 @@
   const OPT_IN = 'yag.desktop.history.enabled'
   const LIMIT_CHATS = 40
   const LIMIT_MESSAGES = 80
+  const LIMIT_MESSAGE_CHARS = 131_072 // Long answers count too; the native limit is the same.
   const LIMIT_TOTAL_CHARS = 2_000_000
 
   function enabled(store = localStorage) {
@@ -24,8 +25,10 @@
 
   function sanitizeMessage(m) {
     if (!m || !['user', 'assistant'].includes(m.role) ||
-        typeof m.content !== 'string' || m.content.length > 32768) return null
-    return { role: m.role, content: m.content }
+        typeof m.content !== 'string' || m.content.length > LIMIT_MESSAGE_CHARS) return null
+    const clean = { role: m.role, content: m.content }
+    if (m.role === 'assistant' && typeof m.model === 'string' && m.model.length <= 255) clean.model = m.model
+    return clean
   }
 
   function sanitizeChat(chat) {
@@ -36,7 +39,7 @@
         typeof chat.updated !== 'number' || !Number.isFinite(chat.updated)) return null
     const messages = chat.messages.map(sanitizeMessage)
     if (messages.includes(null)) return null
-    const title = typeof chat.title === 'string' ? chat.title.slice(0, 100) : 'Conversation'
+    const title = typeof chat.title === 'string' ? chat.title.slice(0, 100) : 'Chat'
     return { id: chat.id, host: chat.host, model: chat.model, title, updated: chat.updated, messages }
   }
 
@@ -76,7 +79,7 @@
   function makeChat(host, model, messages = []) {
     return {
       id: crypto.randomUUID(), host, model,
-      title: messages.find(m => m.role === 'user')?.content.slice(0, 60) || 'New conversation',
+      title: messages.find(m => m.role === 'user')?.content.slice(0, 60) || 'New chat',
       updated: Date.now(), messages: messages.map(sanitizeMessage).filter(Boolean)
     }
   }

@@ -49,8 +49,20 @@ test('bounds memory consumption, duplicate ids and corrupted records', () => {
   workspace.setEnabled(true, store)
   const chat = workspace.makeChat('https://example.com', 'model')
   assert.equal(workspace.validateCollection([chat, chat]).length, 1)
-  chat.messages = [{role:'user', content:'a'.repeat(32769)}]
+  chat.messages = [{role:'user', content:'a'.repeat(131_073)}]
   assert.equal(workspace.validateCollection([chat]).length, 0)
   store.setItem('yag.desktop.history.v1', '{ bad JSON')
   assert.equal(workspace.load(store).length, 0)
+})
+
+test('keeps chats with long answers and the name of the model that wrote them', () => {
+  const {workspace} = setup()
+  const chat = workspace.makeChat('https://192.168.1.50', 'qwen', [
+    {role: 'user', content: 'Hi', model: 'not kept'},
+    {role: 'assistant', content: 'x'.repeat(60_000), model: 'qwen'}
+  ])
+  const [kept] = workspace.validateCollection([chat])
+  assert.equal(kept.messages[1].content.length, 60_000)
+  assert.equal(kept.messages[1].model, 'qwen')
+  assert.equal('model' in kept.messages[0], false)
 })

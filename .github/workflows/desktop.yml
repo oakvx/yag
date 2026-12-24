@@ -5,10 +5,14 @@ on:
     branches: [main]
     paths:
       - "desktop/**"
+      - "brand/**"
+      - "scripts/browser-check.mjs"
       - ".github/workflows/desktop.yml"
   pull_request:
     paths:
       - "desktop/**"
+      - "brand/**"
+      - "scripts/browser-check.mjs"
       - ".github/workflows/desktop.yml"
   workflow_dispatch:
 
@@ -61,6 +65,9 @@ jobs:
         run: |
           npm run check
           npm run icons
+      - name: Check the page in Chrome
+        if: runner.os == 'Linux'
+        run: npm run check:browser
       - name: Test native URL and streaming parser
         run: cargo test --manifest-path src-tauri/Cargo.toml
       - name: Package native desktop

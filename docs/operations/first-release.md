@@ -69,8 +69,8 @@ tagged build's CI/security run identity. Do not infer publication from a
 scheduled trigger or an in-progress job.
 
 The Windows installer is NSIS-based, localized for Italian/English and
-branded. YAG Desktop shows an optional first-run guided LAN setup that
-does not persist client keys. The binary remains **unsigned at the OS
+branded. YAG Desktop opens on one page that asks for an address and a key,
+and does not store the key. The binary remains **unsigned at the OS
 level**. The weekly prerelease makes no claim about GPU/model validation
 on physical Colibri hardware. Issue #48 remains open for that evidence,
 signing/notarization and independent production acceptance.

@@ -56,3 +56,25 @@ test('corrupt records and oversized pinned sets fail closed', () => {
   assert.equal(models.toggle('https://host.example', 'too-many', storage), false)
   assert.equal(models.favorites('https://host.example', storage).length, 20)
 })
+
+test('a model stays with the Host only when the Host says so and nothing contradicts it', () => {
+  const {models} = setup()
+  assert.equal(models.place({yag_loopback_only: true}), 'stays')
+  assert.equal(models.place({yag_loopback_only: true, yag_remote_https: true}), 'internet')
+  assert.equal(models.place({yag_loopback_only: true, yag_dedicated: true}), 'unknown')
+  assert.equal(models.place({}), 'unknown')
+  assert.equal(models.place(undefined), 'unknown')
+})
+
+test('completes typed addresses without ever choosing plain HTTP for another computer', () => {
+  const {models} = setup()
+  assert.equal(models.address(' 192.168.1.50 '), 'https://192.168.1.50')
+  assert.equal(models.address('my-server.lan:8443/'), 'https://my-server.lan:8443')
+  assert.equal(models.address('localhost'), 'http://localhost:8080')
+  assert.equal(models.address('127.0.0.1:9000'), 'http://127.0.0.1:9000')
+  assert.equal(models.address('localhost.example.com'), 'https://localhost.example.com')
+  assert.equal(models.address('https://a.example/path'), 'https://a.example/path')
+  assert.equal(models.address(''), '')
+  assert.equal(models.hostName('http://127.0.0.1:8080'), 'this computer')
+  assert.equal(models.hostName('https://192.168.1.50'), '192.168.1.50')
+})
