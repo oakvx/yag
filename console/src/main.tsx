@@ -14,10 +14,10 @@ type ProviderRow = {kind:'default'|'route';model:string|null;attempts:number;suc
     prompt_tokens:number;completion_tokens:number;usage_samples:number;
     last_http_status:number;circuit:'closed'|'open'|'half_open_ready';retry_after_seconds:number}
 type ModelCapabilities = {model:string;context_window:number|null;features:string[];verified:boolean}
-type Status = { status: string; uptime_seconds: number; active_connections: number; total_connections: number }
+type Status = { status: string; version?: string; uptime_seconds: number; active_connections: number; total_connections: number }
 type Metrics = { chat_requests:number; completions_requests:number; embeddings_requests:number; responses_requests:number; anthropic_requests:number; model_list_requests:number; provider_check_requests:number }
 type ClientUsage = {id:string;scope:string;accepted_requests:number;rate_limited_requests:number}
-type Message = { role: 'user' | 'assistant'; content: string }
+type Message = { role: 'user' | 'assistant'; content: string; reasoning?: string }
 const navigation: { title: string; items: { name: Page; icon: typeof Activity }[] }[] = [
   { title: 'WORKSPACE', items: [{ name: 'Overview', icon: LayoutDashboard }, { name: 'Playground', icon: MessageSquare }, { name: 'Models', icon: Box }] },
   { title: 'GATEWAY', items: [{ name: 'Control', icon: Server }, { name: 'Integrations', icon: Braces }, { name: 'Requests', icon: Activity }, { name: 'Settings', icon: Settings2 }] },
@@ -60,11 +60,11 @@ function App() {
       <div className="brand"><div className="brand-mark"><span></span><span></span><span></span></div><div><b>YAG</b><small>YET ANOTHER GATEWAY</small></div><button className="mobile-close icon-button" onClick={() => setMobile(false)} aria-label="Close navigation"><X size={18}/></button></div>
       <div className="workspace"><div className="workspace-icon"><Server size={16}/></div><div><b>YAG Host</b><small>Self-hosted gateway</small></div><ChevronDown size={14} className="muted"/></div>
       <nav>{navigation.map(group => <div className="nav-group" key={group.title}><div className="nav-label">{group.title}</div>{group.items.map(({ name, icon: Icon }) => <button key={name} className={`nav-item ${page === name ? 'selected' : ''}`} onClick={() => go(name)}><Icon size={16}/><span>{name}</span>{page === name && <span className="nav-indicator"/>}</button>)}</div>)}</nav>
-      <div className="sidebar-bottom"><div className="side-status"><span className={`status-dot ${status ? 'on' : ''}`}></span><div><b>{status ? 'Host connected' : 'Not connected'}</b><small>{status ? 'Gateway is responding' : 'Enter an API key to connect'}</small></div></div><div className="side-version"><span>YAG HOST</span><span>EARLY ACCESS · 0.1</span></div></div>
+      <div className="sidebar-bottom"><div className="side-status"><span className={`status-dot ${status ? 'on' : ''}`}></span><div><b>{status ? 'Host connected' : 'Not connected'}</b><small>{status ? 'Gateway is responding' : 'Enter an API key to connect'}</small></div></div><div className="side-version"><span>YAG HOST</span><span>{status?.version || '—'}</span></div></div>
     </aside>
     <main className="main"><header className="topbar"><button className="menu-button icon-button" onClick={() => setMobile(true)} aria-label="Open navigation"><Menu size={19}/></button><div className="breadcrumb"><span>Workspace</span><span className="slash">/</span><b>{page}</b></div><div className="top-actions"><span className="environment"><span className={`status-dot ${status ? 'on' : ''}`}></span>{status ? 'Host online' : 'Not connected'}</span><button className="icon-button" onClick={() => void refresh()} title="Refresh" aria-label="Refresh"><RefreshCw size={16}/></button><button className="key-button" onClick={() => go('Settings')}><KeyRound size={14}/><span>API key</span></button></div></header>
       <div className="content">
-        {!key && <div className="notice"><LockKeyhole size={17}/><div><b>Connect to your gateway</b><span>Add your YAG API key to load host status and models. It stays in this browser session.</span></div><button onClick={() => go('Settings')}>Add API key <ArrowUpRight size={14}/></button></div>}
+        {!key && <div className="notice"><LockKeyhole size={17}/><div><b>Connect to your gateway</b><span>Paste the YAG_API_KEY value from the file created by “yag init” (usually ~/.config/yag/yag.env). It stays in this browser session.</span></div><button onClick={() => go('Settings')}>Add API key <ArrowUpRight size={14}/></button></div>}
         {error && key && <div className="notice error"><CircleHelp size={17}/><div><b>Could not connect</b><span>{error}</span></div><button onClick={() => go('Settings')}>Check API key <ArrowUpRight size={14}/></button></div>}
         {page === 'Overview' && <Overview status={status} models={models} modelError={modelError} lastUpdated={lastUpdated} go={go} refresh={refresh} apiKey={key}/>}
         {page === 'Playground' && <Playground apiKey={key} models={selectableModels} model={model} setModel={setModel}/>}
@@ -202,19 +202,63 @@ function Playground({apiKey,models,model,setModel}: {apiKey: string; models: Mod
       if(!window.confirm('External HTTPS provider: prompts and tools may leave your LAN and incur provider charges. Continue?')) return
       cloudApproved.current.add(model)
     }
-    const history: Message[]=[...messages,{role:'user',content:text}]; setMessages([...history,{role:'assistant',content:''}]); setInput(''); setErr(''); setBusy(true); const ctrl=new AbortController(); controller.current=ctrl
+    const history: Message[]=[...messages.filter(m => m.role==='user' || m.content),{role:'user',content:text}]; setMessages([...history,{role:'assistant',content:''}]); setInput(''); setErr(''); setBusy(true); const ctrl=new AbortController(); controller.current=ctrl
     try {
-      const res=await api('/v1/chat/completions',apiKey,{method:'POST',signal:ctrl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({model,messages:history,stream:true,temperature:Number(temperature)})})
+      const res=await api('/v1/chat/completions',apiKey,{method:'POST',signal:ctrl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({model,messages:history.map(({role,content}) => ({role,content})),stream:true,temperature:Number(temperature)})})
       if(!res.body) throw new Error('Streaming response unavailable')
       const reader=res.body.getReader(), decoder=new TextDecoder(); let buffer='', completed=false
-      const processEvent=(event: string) => { const data=event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n'); if(!data) return; if(data==='[DONE]'){completed=true;return} let chunk; try { chunk=JSON.parse(data) } catch { throw new Error('Invalid streaming event from backend') } if(chunk.error) throw new Error(chunk.error.message || 'Backend stream error'); const delta=chunk.choices?.[0]?.delta; if(delta?.tool_calls) throw new Error('Playground does not support tool calls'); const content=delta?.content; if(typeof content==='string') setMessages(current => { const next=[...current]; const last=next[next.length-1]; if(last?.role==='assistant') next[next.length-1]={...last,content:last.content+content}; return next }) }
+      const processEvent=(event: string) => { const data=event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n'); if(!data) return; if(data==='[DONE]'){completed=true;return} let chunk; try { chunk=JSON.parse(data) } catch { throw new Error('Invalid streaming event from backend') } if(chunk.error) throw new Error(chunk.error.message || 'Backend stream error'); const delta=chunk.choices?.[0]?.delta; if(delta?.tool_calls) throw new Error('Playground does not support tool calls'); const content=typeof delta?.content==='string'?delta.content:''
+        // Ollama calls this field "reasoning", llama.cpp and vLLM "reasoning_content".
+        const thought=[delta?.reasoning_content,delta?.reasoning].find(part => typeof part==='string') || ''
+        if(content || thought) setMessages(current => { const next=[...current]; const last=next[next.length-1]; if(last?.role==='assistant') next[next.length-1]={...last,content:last.content+content,reasoning:(last.reasoning || '')+thought}; return next }) }
       while(true) { const {done,value}=await reader.read(); buffer+=decoder.decode(value,{stream:!done}); const events=buffer.split(/\r?\n\r?\n/); buffer=events.pop() || ''; for(const event of events) processEvent(event); if(done) break }
       if(buffer.trim()) processEvent(buffer); if(!completed) throw new Error('Stream ended before completion')
     } catch(e) { if((e as Error).name!=='AbortError') setErr((e as Error).message); else setErr('Request cancelled.') } finally {setBusy(false);controller.current=null}
   }
-  return <><PageHead eyebrow="INTERACT" title="Playground" description="Talk to a model through the same public API your applications use."/><div className="play-layout"><section className="panel chat-panel"><div className="panel-head"><div><h2>Conversation</h2><p>Streaming Chat Completions</p></div><button className="outline-button small" disabled={busy || !messages.length} onClick={() => {setMessages([]);setErr('')}}>Clear conversation</button></div><div className="conversation">{messages.length ? messages.map((m,i) => <div className={`message ${m.role}`} key={i}><div className="message-avatar">{m.role==='user'?'YOU':'YAG'}</div><div className="message-content"><b>{m.role==='user'?'You':'Assistant'}</b><div className="markdown"><ReactMarkdown>{m.content || (busy && i===messages.length-1?'Waiting for response…':'')}</ReactMarkdown></div></div></div>) : <div className="chat-empty"><div className="chat-empty-icon"><MessageSquare size={23}/></div><b>Start a conversation</b><span>Select a model and send a message to test your gateway.</span></div>}</div>{err && <div className="inline-error">{err}</div>}<form className="composer" onSubmit={send}><textarea value={input} onChange={e => setInput(e.target.value)} placeholder="Write a message…" rows={3} onKeyDown={e => {if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}/><div className="composer-bottom"><span>ENTER TO SEND · SHIFT + ENTER FOR A NEW LINE</span>{busy ? <button type="button" className="primary-button" onClick={() => controller.current?.abort()}><Square size={14}/> Stop</button> : <button className="primary-button" disabled={!apiKey || !model || !input.trim()}><Send size={14}/> Send message</button>}</div></form></section><aside className="panel play-settings"><div className="panel-head"><div><h2>Configuration</h2><p>Parameters for this conversation.</p></div></div><label>MODEL<select value={model} onChange={e => setModel(e.target.value)} disabled={busy || !models.length}>{models.length ? models.map(m => <option key={m.id} value={m.id}>{m.id}</option>) : <option value="">No models available</option>}</select></label><label>TEMPERATURE <span>{temperature}</span><input type="range" min="0" max="2" step="0.1" value={temperature} onChange={e => setTemperature(e.target.value)} disabled={busy}/></label><div className="settings-hint"><CircleHelp size={15}/> The playground supports text chat. Tool execution remains the responsibility of your client.</div></aside></div></>
+  return <><PageHead eyebrow="INTERACT" title="Playground" description="Talk to a model through the same public API your applications use."/><div className="play-layout"><section className="panel chat-panel"><div className="panel-head"><div><h2>Conversation</h2><p>Streaming Chat Completions</p></div><button className="outline-button small" disabled={busy || !messages.length} onClick={() => {setMessages([]);setErr('')}}>Clear conversation</button></div><div className="conversation">{messages.length ? messages.map((m,i) => <div className={`message ${m.role}`} key={i}><div className="message-avatar">{m.role==='user'?'YOU':'YAG'}</div><div className="message-content"><b>{m.role==='user'?'You':'Assistant'}</b>{m.reasoning && <details className="reasoning" open={!m.content}><summary>{m.content || !busy?'Reasoning':'Reasoning…'}</summary><p>{m.reasoning}</p></details>}<div className="markdown"><ReactMarkdown>{m.content || (busy && !m.reasoning && i===messages.length-1?'Waiting for response…':'')}</ReactMarkdown></div></div></div>) : <div className="chat-empty"><div className="chat-empty-icon"><MessageSquare size={23}/></div><b>Start a conversation</b><span>Select a model and send a message to test your gateway.</span></div>}</div>{err && <div className="inline-error">{err}</div>}<form className="composer" onSubmit={send}><textarea value={input} onChange={e => setInput(e.target.value)} placeholder="Write a message…" rows={3} onKeyDown={e => {if(e.key==='Enter' && !e.shiftKey && !e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}/><div className="composer-bottom"><span>ENTER TO SEND · SHIFT + ENTER FOR A NEW LINE</span>{busy ? <button type="button" className="primary-button" onClick={() => controller.current?.abort()}><Square size={14}/> Stop</button> : <button className="primary-button" disabled={!apiKey || !model || !input.trim()}><Send size={14}/> Send message</button>}</div></form></section><aside className="panel play-settings"><div className="panel-head"><div><h2>Configuration</h2><p>Parameters for this conversation.</p></div></div><label>MODEL<select value={model} onChange={e => setModel(e.target.value)} disabled={busy || !models.length}>{models.length ? models.map(m => <option key={m.id} value={m.id}>{m.id}</option>) : <option value="">No models available</option>}</select></label><label>TEMPERATURE <span>{temperature}</span><input type="range" min="0" max="2" step="0.1" value={temperature} onChange={e => setTemperature(e.target.value)} disabled={busy}/></label><div className="settings-hint"><CircleHelp size={15}/> The playground supports text chat. Tool execution remains the responsibility of your client.</div></aside></div></>
 }
 function CopyBlock({text}: {text: string}) { const [copied,setCopied]=useState(false); return <div className="code-block"><button onClick={async () => {try {await navigator.clipboard.writeText(text);setCopied(true);setTimeout(() => setCopied(false),2000)} catch { setCopied(false) }}} title="Copy to clipboard">{copied?<Check size={15}/>:<Clipboard size={15}/>} {copied?'Copied':'Copy'}</button><pre>{text}</pre></div> }
+function CodingAgents({base,model}: {base:string;model:string}) {
+  const [agent,setAgent]=useState<'claude'|'codex'>('claude')
+  const shell=(s:string)=>"'"+s.replace(/'/g,"'\\''")+"'"
+  const config={
+    claude:{title:'Claude Code',where:'Run in the terminal where you start Claude Code.',text:[
+      "export ANTHROPIC_BASE_URL="+shell(base),
+      "export ANTHROPIC_AUTH_TOKEN='your-yag-api-key'",
+      "export ANTHROPIC_MODEL="+shell(model),
+      "export ANTHROPIC_DEFAULT_OPUS_MODEL="+shell(model),
+      "export ANTHROPIC_DEFAULT_SONNET_MODEL="+shell(model),
+      "export ANTHROPIC_DEFAULT_HAIKU_MODEL="+shell(model),
+      "# Must match the context size configured in your inference server.",
+      "export CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536",
+      "claude"].join('\n')},
+    codex:{title:'Codex',where:'Save as ~/.codex/config.toml, export YAG_API_KEY, then start codex.',text:[
+      "model = "+JSON.stringify(model),
+      "model_provider = \"yag\"",
+      "# Must match the context size configured in your inference server.",
+      "model_context_window = 65536",
+      "web_search = \"disabled\"",
+      "",
+      "[model_providers.yag]",
+      "name = \"YAG\"",
+      "base_url = "+JSON.stringify(base+'/v1'),
+      "wire_api = \"responses\"",
+      "env_key = \"YAG_API_KEY\""].join('\n')}
+  }
+  return <section className="panel agent-panel">
+    <div className="panel-head"><div><h2>Coding agents</h2>
+      <p>Use your local model from Claude Code or Codex.</p></div></div>
+    <div className="integration-body">
+      <div className="protocol-tabs" role="group" aria-label="Coding agent">
+        {(['claude','codex'] as const).map(name=><button type="button" key={name}
+          aria-pressed={agent===name} className={agent===name?'selected':''}
+          onClick={()=>setAgent(name)}>{config[name].title}</button>)}
+      </div>
+      <div className="field-caption">{config[agent].where}</div>
+      <CopyBlock text={config[agent].text}/>
+      <p className="tiny-note">Coding agents send up to about 20,000 tokens before your first word. Use a model with tool support and a context of at least 32,768 tokens; Ollama's default is often smaller, so set OLLAMA_CONTEXT_LENGTH on the Ollama server.</p>
+    </div></section>
+}
 function Integrations({model}: {model: string}) {
   const [protocol,setProtocol]=useState<'chat'|'completions'|'embeddings'|'responses'|'anthropic'>('chat')
   const base=window.location.origin
@@ -241,6 +285,7 @@ function Integrations({model}: {model: string}) {
     ...headers,'  -d '+shell(JSON.stringify(selected.body,null,2))].join('\n')
   return <><PageHead eyebrow="CONNECT" title="Integrations"
     description="Connect your applications to a self-hosted inference gateway."/>
+    <CodingAgents base={base} model={chosen}/>
     <div className="integration-grid"><section className="panel integration-main">
       <div className="panel-head"><div><h2>Client configuration</h2>
         <p>Choose a protocol and copy its curl example.</p></div>
@@ -270,12 +315,12 @@ function Integrations({model}: {model: string}) {
         <div className="protocol-row"><div><b>Embeddings</b>
           <small>Vector generation requires an embedding-capable upstream model</small></div><span className="tag green">AVAILABLE</span></div>
         <div className="protocol-row"><div><b>Responses API</b>
-          <small>Codex CLI text and shell-tool cycle verified on mock</small></div><span className="tag">PARTIAL</span></div>
+          <small>Used by Codex: text, reasoning, images and function tools</small></div><span className="tag green">AVAILABLE</span></div>
         <div className="protocol-row"><div><b>Anthropic Messages</b>
-          <small>Claude Code CLI text and Read-tool cycle verified on mock</small></div><span className="tag">PARTIAL</span></div>
+          <small>Used by Claude Code: text, reasoning, images and function tools</small></div><span className="tag green">AVAILABLE</span></div>
         <div className="integration-note">
-          No real inference-model compatibility has been certified. Built-in server tools,
-          native thinking blocks, multimodal inputs and native token counting are not supported.
+          Reasoning, images and tools also need a model that supports them. Built-in server tools
+          such as web search, stored responses and token counting are not supported.
           YAG never executes client tools.
         </div>
       </section></div></>

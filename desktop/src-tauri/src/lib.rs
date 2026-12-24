@@ -51,6 +51,9 @@ impl ChatEvent {
     fn delta(text: String) -> Self {
         Self { kind: "delta", text: Some(text), prompt_tokens: None, completion_tokens: None }
     }
+    fn thinking() -> Self {
+        Self { kind: "thinking", text: None, prompt_tokens: None, completion_tokens: None }
+    }
     fn usage(prompt: u64, completion: u64) -> Self {
         Self {
             kind: "usage", text: None,
@@ -141,6 +144,7 @@ struct ChatPayload<'a> {
 #[derive(Debug, PartialEq)]
 enum Chunk {
     Delta(String),
+    Thinking,
     Usage(u64, u64),
     Done,
     Ignore,
@@ -160,6 +164,13 @@ fn parse_payload(data: &str) -> Result<Vec<Chunk>, String> {
         if !content.is_empty() {
             chunks.push(Chunk::Delta(content.to_string()));
         }
+    }
+    // Local servers name the field differently. Only progress is shown, not the text.
+    if chunks.is_empty() && ["reasoning", "reasoning_content"].iter().any(|name| {
+        value.pointer(&format!("/choices/0/delta/{name}"))
+            .and_then(|v| v.as_str()).is_some_and(|text| !text.is_empty())
+    }) {
+        chunks.push(Chunk::Thinking);
     }
     if let Some(usage) = value.get("usage") {
         if let (Some(prompt), Some(completion)) = (
@@ -185,6 +196,7 @@ fn dispatch_sse(data: &mut String, on_event: &Channel<ChatEvent>) -> Result<bool
     for event in events {
         let result = match event {
             Chunk::Delta(text) => on_event.send(ChatEvent::delta(text)),
+            Chunk::Thinking => on_event.send(ChatEvent::thinking()),
             Chunk::Usage(prompt, completion) => on_event.send(ChatEvent::usage(prompt, completion)),
             Chunk::Done => return Ok(true),
             Chunk::Ignore => continue,
@@ -429,6 +441,16 @@ mod tests {
         assert_eq!(
             parse_payload(r#"{"choices":[{"delta":{"content":"Hello"}}]}"#).unwrap(),
             vec![Chunk::Delta("Hello".into())]
+        );
+        for field in ["reasoning", "reasoning_content"] {
+            assert_eq!(
+                parse_payload(&format!(r#"{{"choices":[{{"delta":{{"content":"","{field}":"Hmm"}}}}]}}"#)).unwrap(),
+                vec![Chunk::Thinking]
+            );
+        }
+        assert_eq!(
+            parse_payload(r#"{"choices":[{"delta":{"content":null,"reasoning_content":""}}]}"#).unwrap(),
+            vec![Chunk::Ignore]
         );
         assert_eq!(
             parse_payload(r#"{"choices":[],"usage":{"prompt_tokens":3,"completion_tokens":9}}"#).unwrap(),

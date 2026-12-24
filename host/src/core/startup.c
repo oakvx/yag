@@ -158,6 +158,19 @@ static int random_key(char key[65]) {
     for(int i=0;ok && i<32;i++)snprintf(key+i*2,3,"%02x",bytes[i]);
     return ok?0:-1;
 }
+/* Creates a private "state" directory beside the configuration, where the
+ * Console keeps client keys and providers. Writes its absolute path. */
+static int make_state(const char *path,char state[PATH_MAX]) {
+    char parent[PATH_MAX],resolved[PATH_MAX];
+    snprintf(parent,sizeof parent,"%s",path);
+    char *slash=strrchr(parent,'/');
+    if(slash)slash[slash==parent]=0;
+    else snprintf(parent,sizeof parent,".");
+    if(!realpath(parent,resolved) || strpbrk(resolved,"\r\n"))return -1;
+    int n=snprintf(state,PATH_MAX,"%s/state",resolved);
+    if(n<=0 || n>=PATH_MAX-32)return -1;
+    return mkdir(state,0700) && errno!=EEXIST?-1:0;
+}
 int startup_init(const char *path,const char *upstream) {
     static const struct { const char *name,*url; } local[]={
         {"Ollama","http://127.0.0.1:11434/v1"},{"LM Studio","http://127.0.0.1:1234/v1"},
@@ -188,7 +201,8 @@ int startup_init(const char *path,const char *upstream) {
     while(port<LAST_PORT && !port_free(port))port++;
     char key[65];
     if(random_key(key)){fputs("Cannot generate a random key\n",stderr);return -1;}
-    int fd=make_parents(path)?-1:open(path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    char state[PATH_MAX];
+    int fd=make_parents(path) || make_state(path,state)?-1:open(path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
     FILE *file=fd<0?NULL:fdopen(fd,"w");
     if(!file) {
         fprintf(stderr,"Cannot create %s: %s\n",path,strerror(errno));
@@ -207,7 +221,14 @@ int startup_init(const char *path,const char *upstream) {
         "# Local models can take minutes to answer a long coding prompt.\n"
         "YAG_TIMEOUT=1800\n"
         "# Long conversations with screenshots exceed the 1 MiB default.\n"
-        "YAG_MAX_BODY_BYTES=8388608\n",key,upstream,port);
+        "YAG_MAX_BODY_BYTES=8388608\n"
+        "# Client keys and providers added from the Console.\n"
+        "YAG_CLIENT_STORE=%s/clients.json\n"
+        "YAG_PROVIDER_STORE=%s/providers.json\n",key,upstream,port,state,state);
+    /* On its standard port the backend is Ollama: let the Console manage models. */
+    const char *ollama=strstr(upstream,":11434/v1");
+    if(written>=0 && ollama && !strcmp(ollama,":11434/v1"))
+        written=fprintf(file,"YAG_OLLAMA_ADMIN_URL=%.*s\n",(int)(ollama-upstream)+6,upstream);
     if(fclose(file) || written<0){fprintf(stderr,"Cannot write %s\n",path);unlink(path);return -1;}
     printf("Created %s\n",path);
     if(port!=FIRST_PORT)printf("Port %d is in use, so YAG will listen on %d.\n",FIRST_PORT,port);

@@ -433,7 +433,10 @@ async function sendMessage(event) {
   const channel = new Channel()
   channel.onmessage = (event) => {
     if (state.requestId !== requestId) return
-    if (event.kind === 'delta' && typeof event.text === 'string') {
+    if (event.kind === 'thinking' && !assistant.content) {
+      const node = el('messages').lastElementChild?.querySelector('.message-content')
+      if (node) node.textContent = 'Reasoning…'
+    } else if (event.kind === 'delta' && typeof event.text === 'string') {
       assistant.content += event.text
       const node = el('messages').lastElementChild?.querySelector('.message-content')
       if (node) Markdown.render(node, assistant.content)

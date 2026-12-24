@@ -125,6 +125,32 @@ class Startup(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertRegex(json.loads(body)['version'], r'^\d+\.\d+\.\d+')
         self.assertEqual(len(json.loads(self.get(port, '/v1/models', key)[1])['data']), 2)
+        # The Console can manage clients and providers without further setup.
+        state = self.config.parent / 'state'
+        self.assertEqual(stat.S_IMODE(state.stat().st_mode), 0o700)
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+        connection.request('POST', '/api/admin/clients', json.dumps({'name': 'Laptop', 'scope': 'inference'}),
+                           {'Authorization': 'Bearer ' + key, 'Content-Type': 'application/json'})
+        response = connection.getresponse()
+        created = response.read()
+        connection.close()
+        self.assertIn(response.status, (200, 201), created)
+        self.assertTrue((state / 'clients.json').is_file())
+        self.assertTrue(json.loads(self.get(port, '/api/admin/providers', key)[1])['editable'])
+
+    def test_ollama_administration_follows_the_backend(self):
+        for url, expected in (('http://127.0.0.1:11434/v1', True), ('http://127.0.0.1:8000/v1', False),
+                              ('http://192.168.1.60:11434/v1', True), ('https://api.example.com/v1', False)):
+            with self.subTest(url=url):
+                self.assertEqual(self.run_yag('init', '--upstream', url).returncode, 0)
+                self.assertEqual('\nYAG_OLLAMA_ADMIN_URL=' + url[:-3] + '\n' in self.config.read_text(), expected)
+                self.config.unlink()
+
+    def test_init_accepts_a_relative_path_with_spaces(self):
+        self.assertEqual(self.run_yag('init', '--upstream', self.upstream, '--config', 'my dir/yag.env').returncode, 0)
+        port = free_port()
+        self.serve('--config', 'my dir/yag.env', port=port, YAG_PORT=str(port))
+        self.assertTrue((self.root / 'my dir/state').is_dir())
 
     def test_environment_takes_precedence(self):
         port = free_port()

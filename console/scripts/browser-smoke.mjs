@@ -140,13 +140,16 @@ async function main() {
   await expectPage('Playground', 'Playground')
   if (!await evaluate("!!document.querySelector('form.composer textarea')"))
     throw new Error('Chat composer missing')
+  await expectPage('Integrations', 'Integrations')
+  if (!await evaluate("document.body.textContent.includes('export ANTHROPIC_BASE_URL=')"))
+    throw new Error('Claude Code configuration missing')
   await expectPage('Settings', 'Settings')
   if (!await evaluate("!!document.querySelector('input#api-key[type=password]')"))
     throw new Error('Password-masked API credential field missing')
   if (exceptions.length)
     throw new Error('Uncaught errors in browser runtime: ' + exceptions.join('; '))
 
-  console.log('PASS: built Console loaded and offline Overview, Models, Control, Playground, Settings navigated')
+  console.log('PASS: built Console loaded and offline Overview, Models, Control, Playground, Integrations, Settings navigated')
 }
 
 main().catch(error => {
