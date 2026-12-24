@@ -1,17 +1,11 @@
 <div align="center">
 
-```
-██╗   ██╗ █████╗  ██████╗
-╚██╗ ██╔╝██╔══██╗██╔════╝
- ╚████╔╝ ███████║██║  ███╗
-  ╚██╔╝  ██╔══██║██║   ██║
-   ██║   ██║  ██║╚██████╔╝
-   ╚═╝   ╚═╝  ╚═╝ ╚═════╝
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg">
+  <img src="brand/logo.svg" alt="YAG" height="88">
+</picture>
 
 # Yet Another Gateway
-
-**One host. Multiple models. Every interface.**
 
 One native binary in front of Ollama, llama.cpp, LM Studio, vLLM or any OpenAI-compatible server.
 Use your local models from **Claude Code**, **Codex**, any OpenAI SDK or the built-in Console.
@@ -114,20 +108,20 @@ The native POSIX Host and optional Linux LAN vault image can load provider pool 
 
 ## YAG Desktop (optional)
 
-Need a client rather than an SDK? [YAG Desktop](desktop/README.md) provides a native
-Windows/macOS/Linux chat workspace for remote models served by your YAG Host.
-Each user connects to the HTTPS LAN gateway with a scoped client API key.
-The client does **not** run the models or require Ollama locally. It offers
-multiple chat sessions, a safe Markdown/code renderer, configurable inference
-settings, and optional bounded local history (explicitly enabled by the user).
-LAN hosts can be suggested via optional mDNS announcements without automatic
-trust. YAG Desktop can also expose a temporary, authenticated localhost API
-for IDEs and other OpenAI-compatible programs. Direct YAG Host API access
-continues to work independently of the Desktop app.
+[YAG Desktop](desktop/README.md) is a small native app for Windows, macOS and Linux that chats with
+the models of your YAG. It shows the path of every message and asks before anything leaves your
+network. The key is forgotten when you close it, chats are saved only if you turn that on, and
+Preferences lists every address the app has contacted.
+
+<p align="center">
+  <img src="docs/assets/desktop.png" alt="YAG Desktop: a conversation with a model that stays on the same computer" width="820">
+</p>
+
+It can also open a temporary address for other apps on the same computer. YAG works the same
+without it.
 
 YAG Host supports explicitly configured [OpenAI-compatible cloud providers](docs/operations/cloud-providers.md).
-Operators configure BYOK credentials on the Host. Desktop shows a session confirmation
-when an operator declares that a model uses an external provider.
+Their keys stay on the Host. Desktop and the Console ask before they send anything there.
 
 ## The idea
 

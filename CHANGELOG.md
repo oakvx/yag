@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A logo:** a sealed envelope whose seam is a Y, for the apps, the installer and the website. The
+  files and the rules are in [`brand/`](brand/README.md).
+- **Desktop lists every address it has contacted** since you opened it, and why.
+- **Desktop accepts text files and pictures**, from the paper clip, dropped or pasted. Pictures are made
+  smaller and lose the place and the camera that a photo can carry.
+- Desktop shows how a model reasoned and how fast it answered, lets you change an earlier message, and
+  copy or repeat an answer. It also shows tables, quotes and all levels of headings.
+- **Desktop in Italian**, chosen from the language of the system or in Preferences, with light or dark
+  colours and three sizes of text.
+
+### Changed
+
+- **New Desktop interface.** The line at the top is the path of your message: you, your YAG, the
+  model. A new chat and every message you send take the colour of the place they go to. One page to
+  connect replaces the three-step assistant, and Preferences is a page too.
+- Desktop remembers the instructions, the creativity and the longest answer that you set.
+- Moving to a model that may leave your network starts a new chat, so earlier messages do not follow.
+
+### Fixed
+
+- Desktop could lose a saved chat when one answer was longer than 32,768 characters, and refused to
+  send such a chat again.
+- Turning off saved chats in Desktop, or deleting them all, now erases the files that held them. Before,
+  the text stayed readable inside the storage of the web view.
+- The Windows icon has a drawing for each small size instead of one large picture.
+
 ## v0.1.0-rc.3 — 2026-12-24
 
 The first candidate meant to be installed and used, not only evaluated.

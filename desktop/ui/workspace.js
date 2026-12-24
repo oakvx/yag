@@ -7,6 +7,8 @@
   const OPT_IN = 'yag.desktop.history.enabled'
   const LIMIT_CHATS = 40
   const LIMIT_MESSAGES = 80
+  const LIMIT_MESSAGE_CHARS = 131_072
+  const LIMIT_FILE_CHARS = 262_144
   const LIMIT_TOTAL_CHARS = 2_000_000
 
   function enabled(store = localStorage) {
@@ -22,10 +24,27 @@
     }
   }
 
+  /** Keeps known fields only. Pictures are too large to store, so only their names stay. */
+  function sanitizeFile(file) {
+    if (!file || typeof file.name !== 'string') return null
+    const clean = { name: file.name.slice(0, 255) }
+    if (typeof file.text === 'string' && file.text.length <= LIMIT_FILE_CHARS) clean.text = file.text
+    return clean
+  }
+
   function sanitizeMessage(m) {
     if (!m || !['user', 'assistant'].includes(m.role) ||
-        typeof m.content !== 'string' || m.content.length > 32768) return null
-    return { role: m.role, content: m.content }
+        typeof m.content !== 'string' || m.content.length > LIMIT_MESSAGE_CHARS) return null
+    const clean = { role: m.role, content: m.content }
+    if (['stays', 'internet', 'unknown'].includes(m.place)) clean.place = m.place
+    if (m.role === 'user') {
+      if (Array.isArray(m.files) && m.files.length) clean.files = m.files.slice(0, 10).map(sanitizeFile).filter(Boolean)
+      return clean
+    }
+    if (typeof m.model === 'string' && m.model.length <= 255) clean.model = m.model
+    if (typeof m.reasoning === 'string' && m.reasoning.length <= LIMIT_MESSAGE_CHARS) clean.reasoning = m.reasoning
+    for (const name of ['tokens', 'seconds']) if (Number.isFinite(m[name]) && m[name] > 0) clean[name] = m[name]
+    return clean
   }
 
   function sanitizeChat(chat) {
@@ -36,8 +55,8 @@
         typeof chat.updated !== 'number' || !Number.isFinite(chat.updated)) return null
     const messages = chat.messages.map(sanitizeMessage)
     if (messages.includes(null)) return null
-    const title = typeof chat.title === 'string' ? chat.title.slice(0, 100) : 'Conversation'
-    return { id: chat.id, host: chat.host, model: chat.model, title, updated: chat.updated, messages }
+    const title = typeof chat.title === 'string' ? chat.title.slice(0, 100) : 'Chat'
+    return { id: chat.id, host: chat.host, model: chat.model, title, updated: chat.updated, messages, ...(chat.named === true && { named: true }) }
   }
 
   function validateCollection(input) {
@@ -69,14 +88,14 @@
     const clean = validateCollection(chats)
     try {
       store.setItem(HISTORY, JSON.stringify(clean))
-      return true
+      return clean.length === chats.length // False when there was no room for the oldest.
     } catch { return false }
   }
 
   function makeChat(host, model, messages = []) {
     return {
       id: crypto.randomUUID(), host, model,
-      title: messages.find(m => m.role === 'user')?.content.slice(0, 60) || 'New conversation',
+      title: messages.find(m => m.role === 'user')?.content.slice(0, 60) || 'New chat',
       updated: Date.now(), messages: messages.map(sanitizeMessage).filter(Boolean)
     }
   }

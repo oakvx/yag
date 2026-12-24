@@ -2,12 +2,13 @@
   "name": "yag-desktop",
   "version": "0.1.0",
   "private": true,
-  "description": "Native LAN client for YAG",
+  "description": "Chat with the models of your YAG",
   "scripts": {
     "icons": "node scripts/generate-icons.mjs",
     "dev": "tauri dev",
     "build": "tauri build",
-    "check": "node --check ui/app.js && node --check ui/workspace.js && node --check ui/models.js && node --check ui/setup.js && node --check ui/markdown.js && node --check scripts/generate-icons.mjs && node --test tests/*.test.cjs"
+    "check:browser": "node --check scripts/browser-smoke.mjs && node scripts/browser-smoke.mjs",
+    "check": "node --check ui/app.js && node --check ui/workspace.js && node --check ui/models.js && node --check ui/contacts.js && node --check ui/strings.js && node --check ui/attachments.js && node --check ui/markdown.js && node --check scripts/generate-icons.mjs && node --test tests/*.test.cjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0"

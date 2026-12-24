@@ -18,7 +18,8 @@
         "height": 800,
         "minWidth": 800,
         "minHeight": 560,
-        "backgroundColor": "#0d1014"
+        "backgroundColor": "#1d2226",
+        "dragDropEnabled": false
       }
     ],
     "security": {
@@ -35,7 +36,7 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "shortDescription": "Network-first AI model client",
+    "shortDescription": "Chat with the models of your YAG",
     "category": "DeveloperTool",
     "windows": {
       "nsis": {
@@ -46,8 +47,8 @@
         ],
         "displayLanguageSelector": false,
         "startMenuFolder": "YAG",
-        "sidebarImage": "windows/sidebar.bmp",
-        "headerImage": "windows/header.bmp"
+        "sidebarImage": "icons/sidebar.bmp",
+        "headerImage": "icons/header.bmp"
       }
     }
   }

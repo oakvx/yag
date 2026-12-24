@@ -76,5 +76,32 @@
         a.id.localeCompare(b.id))
   }
 
-  window.YagModels = Object.freeze({favorites, toggle, filter})
+  const LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\])$/i
+
+  /** Where a model answers, from the flags that the Host computes itself. */
+  function place(model) {
+    if (model?.yag_remote_https) return 'internet'
+    return model?.yag_loopback_only && !model.yag_dedicated ? 'stays' : 'unknown'
+  }
+
+  /** Completes what people type: 192.168.1.50 or localhost become full addresses. */
+  function address(typed) {
+    let text = String(typed || '').trim()
+    if (!text) return ''
+    if (!/^[a-z][a-z\d+.-]*:\/\//i.test(text)) {
+      const local = LOOPBACK.test(text.replace(/\/$/, '').replace(/:\d+$/, ''))
+      text = (local ? 'http://' : 'https://') + text
+      if (local && !/:\d+\/?$/.test(text)) text = text.replace(/\/$/, '') + ':8080'
+    }
+    try {
+      const url = new URL(text)
+      return url.pathname === '/' && !url.search && !url.hash && !url.username && !url.password ? url.origin : text
+    } catch { return text }
+  }
+
+  function hostName(origin) {
+    try { const url = new URL(origin); return LOOPBACK.test(url.hostname) ? 'this computer' : url.host } catch { return '' }
+  }
+
+  window.YagModels = Object.freeze({favorites, toggle, filter, place, address, hostName})
 })()
