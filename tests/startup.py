@@ -24,7 +24,7 @@ class Models(BaseHTTPRequestHandler):
 
     def do_GET(self):
         allowed = self.headers.get('Authorization') in (None, 'Bearer good')
-        body = json.dumps({'data': [{'id': 'a'}, {'id': 'b'}]} if self.path == '/v1/models' else {'data': []}).encode()
+        body = json.dumps({'data': [{'id': 'a'}, {'id': 'org/qwen3:4b'}]} if self.path == '/v1/models' else {'data': []}).encode()
         self.send_response(200 if allowed else 401)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
@@ -148,6 +148,17 @@ class Startup(unittest.TestCase):
                 self.assertEqual(result.returncode, 1)
                 self.assertIn('yag.env:2', result.stderr)
                 self.assertNotIn('secretvalue', result.stderr)
+
+    def test_encoded_model_identifiers_are_decoded(self):
+        # SDKs encode the ':' and '/' that Ollama and Hugging Face names contain.
+        port = free_port()
+        self.serve(port=port, YAG_PORT=str(port), YAG_API_KEY=KEY, YAG_UPSTREAM_URL=self.upstream)
+        status, body = self.get(port, '/v1/models/org%2Fqwen3%3a4b')
+        self.assertEqual((status, json.loads(body)['id']), (200, 'org/qwen3:4b'))
+        self.assertEqual(self.get(port, '/v1/models/org/qwen3:4b')[0], 200)
+        for bad in ('org%2', 'org%zz', 'a%00', '%'):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.get(port, '/v1/models/' + bad)[0], 404)
 
     def test_check_reports_backend_state(self):
         good = self.run_yag('--check', YAG_API_KEY=KEY, YAG_UPSTREAM_URL=self.upstream)

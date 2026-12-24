@@ -237,10 +237,11 @@ static void capabilities(int fd,const yag_config *cfg) {
         "\"image_generations\":{\"mode\":\"upstream_passthrough\"},"
         "\"audio_speech\":{\"mode\":\"upstream_passthrough\"},"
         "\"responses\":{\"streaming\":true,\"function_tools\":true,"
-            "\"namespace_functions\":true,\"stateful\":false,\"web_search\":false},"
+            "\"namespace_functions\":true,\"stateful\":false,\"web_search\":false,"
+            "\"image_input\":true},"
         "\"anthropic_messages\":{\"streaming\":true,\"function_tools\":true,"
             "\"tool_result_replay\":true,\"thinking\":\"best_effort_effort_mapping\","
-            "\"count_tokens\":false,\"multimodal\":false}},"
+            "\"count_tokens\":false,\"image_input\":true}},"
         "\"limits\":{\"max_body_bytes\":%d,\"max_connections\":%d}}",
         cfg->route_count,cfg->fallback_to_default?"true":"false",
         (int)cfg->max_body_bytes,MAX_CONNECTIONS);
@@ -274,6 +275,22 @@ static void asset(int fd,const yag_config *c,const char *uri) {
 }
 /* Diagnostics expose route categories only; never log prompt contents,
  * authentication headers, URL query strings or arbitrary path segments. */
+static int hex_digit(char c) {
+    return c>='0' && c<='9'?c-'0':c>='a' && c<='f'?c-'a'+10:c>='A' && c<='F'?c-'A'+10:-1;
+}
+/* Decodes in place; refuses malformed escapes and encoded control bytes. */
+static int percent_decode(char *text) {
+    char *out=text;
+    for(char *in=text;*in;in++) {
+        if(*in=='%') {
+            int high=hex_digit(in[1]),low=high<0?-1:hex_digit(in[2]);
+            if(low<0 || high*16+low<32 || high*16+low==127)return 0;
+            *out++=(char)(high*16+low);in+=2;
+        } else *out++=*in;
+    }
+    *out=0;
+    return 1;
+}
 static const char *trace_route(const char *uri) {
     if(!strcmp(uri,"/health"))return "health";
     if(!strcmp(uri,"/v1/models"))return "models-list";
@@ -552,7 +569,8 @@ static void handle(int fd,yag_config *c) {
     }
     else if(!strncmp(uri,"/v1/models/",11) && !strcmp(method,"GET")) {
         increment(c,&c->model_list_requests);
-        models_handle_detail(fd,c,uri+11);
+        if(!percent_decode(uri+11))error(fd,404,"Model not found");
+        else models_handle_detail(fd,c,uri+11);
     }
     else if(!strcmp(uri,"/v1/chat/completions") && !strcmp(method,"POST")) {
         increment(c,&c->chat_requests);

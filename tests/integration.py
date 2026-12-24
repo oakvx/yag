@@ -453,7 +453,8 @@ class Integration(unittest.TestCase):
         self.assertFalse(caps['routing']['fallback_enabled'])
         self.assertFalse(caps['protocols']['responses']['web_search'])
         self.assertFalse(caps['protocols']['responses']['stateful'])
-        self.assertFalse(caps['protocols']['anthropic_messages']['multimodal'])
+        for protocol in ('responses','anthropic_messages'):
+            self.assertTrue(caps['protocols'][protocol]['image_input'])
         self.assertTrue(caps['protocols']['anthropic_messages']['streaming'])
         self.assertEqual(caps['limits']['max_body_bytes'],1024*1024)
         self.assertNotIn(b'route-secret',body)
