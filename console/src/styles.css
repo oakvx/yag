@@ -115,7 +115,7 @@ th { font-size: .875rem; font-weight: 500; color: var(--soft); }
 .where { display: inline-flex; align-items: center; gap: .5rem; font-size: .9375rem; color: var(--place); white-space: nowrap; }
 .where i { width: 1.5rem; border-top: 3px var(--stroke) var(--place); }
 .path { min-width: 0; }
-.path ol { display: flex; align-items: baseline; }
+.path ol { display: flex; align-items: center; }
 .path li { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
 .path li + li::before { content: ''; flex: none; width: 1.75rem; margin: 0 .5rem; border-top: 3px solid var(--line); }
 .path li:last-child::before { border-top: 3px var(--stroke) var(--place); }

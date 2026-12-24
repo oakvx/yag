@@ -219,6 +219,21 @@ test.describe("the XMB console is the site", () => {
   });
 });
 
+test("the page brings its own fonts and contacts only GitHub", async ({ page, baseURL }) => {
+  const outside = new Set<string>();
+  page.on("request", request => {
+    const { protocol, origin } = new URL(request.url());
+    if (protocol.startsWith("http") && origin !== new URL(baseURL!).origin) outside.add(origin);
+  });
+  await openWorkspace(page, "/profile");
+  const loaded = await page.evaluate(async () => {
+    await Promise.all([document.fonts.load('400 16px "Noto Sans"'), document.fonts.load('400 16px "JetBrains Mono"')]);
+    return [...document.fonts].filter(font => font.status === "loaded").map(font => font.family.replace(/"/g, ""));
+  });
+  expect(loaded).toEqual(expect.arrayContaining(["Noto Sans", "JetBrains Mono"]));
+  expect([...outside].filter(origin => origin !== "https://api.github.com")).toEqual([]);
+});
+
 test.describe("Workspace View (optional reading mode)", () => {
   test("direct links retain document parameters and the existing typefaces", async ({ page }) => {
     await openWorkspace(page, "/deploy?view=configuration");

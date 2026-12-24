@@ -111,7 +111,7 @@ export function ProfilePage() {
     ["link", "Pointer", facts.pointer],
     ["protocols", "Audio", `Music ${prefs.music ? "on" : "off"} · Effects ${prefs.effects ? "on" : "off"} · Volume ${Math.round(prefs.master * 100)}%`],
     ["profile", "Stored preferences", facts.stored],
-    ["shield", "Network activity", "None — this console is a static document"],
+    ["shield", "Network activity", "Only the public commit and watcher counts, from GitHub"],
   ];
 
   return (

@@ -95,6 +95,7 @@ export function ChatPage({ chat, chats, models, ollama, modelError, approve, ref
 
   return <div className={`chat ${empty ? 'empty' : ''}`} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); void attach(event.dataTransfer.files) }}>
     <header className="chat-bar">
+      {!empty && <h1 className="hidden">{chat.title || 'Chat'}</h1>}
       <div className="model-choice"><select aria-label="Model" value={chat.model} disabled={busy} onChange={event => change({ model: event.target.value })}>
         {!model && <option value={chat.model}>{chat.model ? `${chat.model} (not available)` : 'Choose a model'}</option>}
         {models.map(item => <option key={item.id} value={item.id}>{item.id}</option>)}</select></div>
