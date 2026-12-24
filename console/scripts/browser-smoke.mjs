@@ -2,31 +2,18 @@
 /**
  * Real-browser regression check for the production-built YAG Console.
  *
- * Uses Chromium's DevTools protocol and Node's built-in WebSocket; no test
- * framework is required. A small stand-in for the Host serves the built files
- * with the real security policy, and the check fails if the page contacts any
- * other address: the Console must work without internet.
+ * A small stand-in for the Host serves the built files with the real security
+ * policy. The Console must work without internet.
  */
-import { spawn, spawnSync } from 'node:child_process'
-import { createServer } from 'node:http'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { extname, join, relative, resolve, dirname, sep } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { browserCheck, check, delay, folder } from '../../scripts/browser-check.mjs'
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const policy = readFileSync(join(root, '../host/src/http/server.c'), 'utf8').match(/Content-Security-Policy: ([^\\]+)/)[1]
-const userData = mkdtempSync(join(tmpdir(), 'yag-console-browser-'))
-let chrome
-let socket
+const root = new URL('..', import.meta.url)
+const policy = readFileSync(new URL('../host/src/http/server.c', root), 'utf8').match(/Content-Security-Policy: ([^\\]+)/)[1]
+const serveFile = folder(fileURLToPath(new URL('dist', root)), policy)
 
 /* The stand-in Host */
-// Read once, so a request can only name a file of the build.
-const files = new Map(readdirSync(join(root, 'dist'), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => {
-  const path = join(entry.parentPath, entry.name)
-  return ['/' + relative(join(root, 'dist'), path).split(sep).join('/'), readFileSync(path)]
-}))
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
 const model = (id, here, https) => ({ id, object: 'model', yag_loopback_only: here, yag_remote_https: https, yag_dedicated: false })
 const replies = {
   '/v1/models': { data: [model('cloud-model', false, true), model('home-model', true, false), model('lan-model', false, false)] },
@@ -50,15 +37,7 @@ let stopped = 0
 async function hostRequest(request, response) {
   const path = request.url.split('?')[0]
   const json = (status, value) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)) }
-  if (!/^\/(api|v1)\//.test(path)) {
-    const file = path === '/' ? '/index.html' : path, body = files.get(file)
-    if (body) {
-      response.writeHead(200, { 'Content-Type': types[extname(file)] || 'application/octet-stream', 'Content-Security-Policy': policy, 'X-Content-Type-Options': 'nosniff' })
-      return response.end(body)
-    }
-    response.writeHead(404)
-    return response.end()
-  }
+  if (!/^\/(api|v1)\//.test(path)) return serveFile(path, response) || response.writeHead(404).end()
   const key = (request.headers.authorization || '').slice(7)
   if (!['admin-key', 'limited-key'].includes(key)) return json(401, { error: { message: 'Unauthorized' } })
   if (key === 'limited-key' && path.startsWith('/api/')) return json(403, { error: { message: 'Not permitted' } })
@@ -78,117 +57,9 @@ async function hostRequest(request, response) {
   if (path === '/api/admin/clients' && request.method === 'POST') return json(201, { id: 8, api_key: 'new-app-key' })
   return replies[path] ? json(200, replies[path]) : json(404, { error: { message: 'Not found' } })
 }
-const server = createServer((request, response) => void hostRequest(request, response))
-
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms))
-async function retry(action, description, timeout = 20000) {
-  const stop = Date.now() + timeout
-  let last
-  while (Date.now() < stop) {
-    try {
-      const result = await action()
-      if (result) return result
-    } catch (error) {
-      last = error
-    }
-    if (chrome && chrome.exitCode !== null)
-      throw new Error('Chromium exited before ' + description)
-    await delay(100)
-  }
-  throw new Error('Timed out waiting for ' + description + (last ? ': ' + last.message : ''))
-}
-
-async function main() {
-  const candidates = ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']
-  const executable = candidates.find(name => spawnSync('which', [name], {stdio:'ignore'}).status === 0)
-  if (!executable) throw new Error('A Chrome/Chromium browser is required for the UI smoke test')
-
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  const origin = 'http://127.0.0.1:' + server.address().port
-
-  chrome = spawn(executable, [
-    '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
-    '--no-first-run', '--no-default-browser-check',
-    '--remote-debugging-port=0', '--user-data-dir=' + userData, 'about:blank'
-  ], {stdio:'ignore'})
-
-  const port = await retry(() => {
-    try {
-      const value = readFileSync(join(userData, 'DevToolsActivePort'), 'utf8')
-      const first = Number(value.split('\n')[0])
-      return Number.isInteger(first) && first > 0 ? first : false
-    } catch { return false }
-  }, 'Chromium DevTools endpoint')
-  const pages = await retry(async () => {
-    const response = await fetch('http://127.0.0.1:' + port + '/json/list')
-    if (!response.ok) return false
-    const all = await response.json()
-    return all.find(tab => tab.type === 'page' && tab.webSocketDebuggerUrl) || false
-  }, 'Chromium page target')
-
-  socket = new WebSocket(pages.webSocketDebuggerUrl)
-  await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, {once:true})
-    socket.addEventListener('error', () => reject(new Error('DevTools connection refused')), {once:true})
-  })
-  const pending = new Map()
-  const problems = []
-  const outside = new Set()
-  let serial = 0
-  socket.addEventListener('message', event => {
-    const packet = JSON.parse(event.data)
-    if (packet.method === 'Runtime.exceptionThrown')
-      problems.push(packet.params.exceptionDetails.exception?.description || packet.params.exceptionDetails.text)
-    // Refused keys are part of this check; a blocked file or script is not.
-    if (packet.method === 'Log.entryAdded' && packet.params.entry.level === 'error' && !/status of 40[13]/.test(packet.params.entry.text))
-      problems.push(packet.params.entry.text)
-    if (packet.method === 'Network.requestWillBeSent') {
-      const { url } = packet.params.request
-      if (!url.startsWith(origin + '/') && !/^(data|blob):/.test(url)) outside.add(url)
-    }
-    const task = pending.get(packet.id)
-    if (task) {
-      pending.delete(packet.id)
-      if (packet.error) task.reject(new Error(packet.error.message))
-      else task.resolve(packet.result)
-    }
-  })
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const id = ++serial
-    pending.set(id, {resolve, reject})
-    socket.send(JSON.stringify({id, method, params}))
-  })
-  const evaluate = async expression => {
-    const response = await send('Runtime.evaluate', {
-      expression, returnByValue:true, awaitPromise:true
-    })
-    if (response.exceptionDetails)
-      throw new Error('Browser JS evaluation failed: ' + response.exceptionDetails.text)
-    return response.result.value
-  }
-  const text = value => JSON.stringify(value)
-  const see = (expected, where = 'body') => retry(() =>
-    evaluate(`document.querySelector(${text(where)})?.textContent.includes(${text(expected)})`), text(expected) + ' in ' + where, 6000)
-    .catch(async error => { throw new Error(error.message + '. The page shows: ' + (await evaluate('document.body.innerText')).slice(0, 600) + problems.join('; ')) })
-  const click = (label, scope = 'body') => retry(() => evaluate(`(() => {
-    const found = [...document.querySelectorAll(${text(scope)} + ' :is(a, button, summary)')]
-      .find(item => !item.disabled && (item.getAttribute('aria-label') || item.textContent.trim()) === ${text(label)})
-    found?.click()
-    return !!found
-  })()`), 'control ' + text(label), 6000)
-  // React listens for the native event, so the value goes through the native setter.
-  const fill = (selector, value) => retry(() => evaluate(`(() => {
-    const field = document.querySelector(${text(selector)})
-    if (!field) return false
-    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), 'value').set.call(field, ${text(value)})
-    field.dispatchEvent(new Event(field.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }))
-    return true
-  })()`), 'field ' + selector, 6000)
-  const check = (condition, message) => { if (!condition) throw new Error(message) }
+// Refused keys are part of this check; a blocked file or script is not.
+await browserCheck({ name: 'Console', serve: hostRequest, ignore: /status of 40[13]/ }, async ({ send, evaluate, see, click, fill, retry }) => {
   const say = async message => { await fill('.composer textarea', message); await click('Send message') }
-
-  for (const domain of ['Page', 'Runtime', 'Network', 'Log']) await send(domain + '.enable')
-  await send('Page.navigate', { url: origin })
 
   // Sign in
   await see('Where is my key?')
@@ -262,37 +133,4 @@ async function main() {
   await see('What do you want to work on?')
   await see('Limited key', 'aside')
   check(await evaluate("![...document.querySelectorAll('aside nav a')].some(link => link.textContent.trim() === 'Host')"), 'A limited key must not see the Host page')
-
-  // The bundled fonts must load, or the policy or the build is wrong.
-  check(await evaluate("document.fonts.ready.then(fonts => [...fonts].some(font => font.status === 'loaded'))"), 'The bundled font did not load')
-  check(!problems.length, 'Errors in the browser: ' + problems.join('; '))
-  check(!outside.size, 'The Console contacted other addresses: ' + [...outside].join(', '))
-  console.log('PASS: sign-in, chat, saved chats, stop, internet consent, models, apps, host, manual and limited key; no request left the Host')
-}
-
-main().catch(error => {
-  console.error('Console browser regression FAILED:', error.message)
-  process.exitCode = 1
-}).finally(async () => {
-  socket?.close()
-  chrome?.kill()
-  server.closeAllConnections()
-  server.close()
-  // Wait for Chromium to stop writing its temporary profile. Without this
-  // synchronization a passing smoke test can randomly fail with ENOTEMPTY.
-  if (chrome && chrome.exitCode === null && chrome.signalCode === null) {
-    await Promise.race([
-      new Promise(resolve => chrome.once('exit', resolve)),
-      new Promise(resolve => setTimeout(resolve, 5000))
-    ])
-  }
-  try {
-    rmSync(userData, {recursive:true, force:true, maxRetries:10, retryDelay:200})
-  } catch (error) {
-    // A reparented Chrome helper can briefly recreate a profile entry even
-    // after the browser process exits. Do not fail a successful UI assertion
-    // due to an OS temporary-directory race on the ephemeral CI runner.
-    if (!['ENOTEMPTY', 'EBUSY', 'EPERM'].includes(error.code)) throw error
-    console.warn('Chromium profile cleanup deferred to temporary-directory GC')
-  }
 })
