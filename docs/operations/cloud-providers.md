@@ -18,7 +18,9 @@ older Hosts without the flag are treated conservatively.
 
 This is **transport metadata**, not a guarantee that a loopback proxy never
 forwards to paid external APIs. A proxy on `127.0.0.1` can still make cloud
-requests. Maintain provider-side monetary limits and explicit per-client
+requests. Ollama does this for its cloud models: the Host treats model names
+ending in `:cloud` or `-cloud` as remote, and the Console also recognizes aliases
+from Ollama's own model list. Maintain provider-side monetary limits and explicit per-client
 permissions; do not treat this metadata as an invoice or egress firewall.
 
 ## Supported API base paths
@@ -37,16 +39,15 @@ HTTP is accepted only for previously allowed private/local `/v1` backends.
 Never put API credentials into URL query strings, GitHub Actions variables
 or version-controlled configuration.
 
-## Alternative: encrypted native Host BYOK vault
+## Encrypted provider aliases
 
-For a native POSIX Host (not Docker Compose), use
-[the age-encrypted provider vault](native-byok-vault.md) to store aliases
-encrypted at rest, rotate recipients and supply the secrets to the native
-YAG executable without an unencrypted credential file. The Host process
-still inherits keys in memory/environment; Compose deployment credentials
-are **not** encrypted by that workflow.
+Native POSIX Hosts and the optional Linux LAN vault image can load provider
+aliases from an age-encrypted file. The Host inherits the decrypted keys in
+its process environment. The Docker overlay mounts the vault read-only and
+keeps pool alias values out of the container configuration. See the
+[setup, migration and restart instructions](native-byok-vault.md).
 
-## Configure an individual private provider credential
+## Configure a credential with the default environment-based deployment
 
 On the **central YAG Host**:
 
@@ -69,10 +70,10 @@ On the **central YAG Host**:
 3. Restart the gateway process/container after changing environment
    variables. YAG must have loaded the key before a managed provider alias
    becomes usable.
-4. Locally open the operator Console and Provider Manager, then configure
+4. Locally open the Console, then **Host** and **Servers**, and configure
    the HTTPS base URL, credential alias `YAG_POOL_KEY_1`, and an **explicit
    list of model IDs** to offer through that backend.
-5. In the local Console, select **Dedicated model IDs** for a cloud backend and
+5. In the local Console, select **Only this server handles these models** for a cloud backend and
    supply at least one exact provider model identifier. Or add the backend with
    `--exclusive-models` in the CLI. This publishes its configured IDs in
    `GET /v1/models` and prevents fallback to Colibri's default Ollama
@@ -183,8 +184,8 @@ models, but **cannot invoke dedicated model IDs** configured with
 `/v1/*` inference endpoints before any upstream call. Primary and legacy
 `all` credentials remain privileged.
 
-To authorize a specific workstation, open the local **LAN client keys**
-section of the Console. Issue it a managed key with
+To authorize a specific workstation, open **Host** and **Keys** in the
+local Console. Issue it a managed key with
 `inference+models+dedicated` (or `inference+dedicated` when model discovery
 is not required). A managed client's scope can subsequently be changed from
 the same Console without changing its API key. Adding dedicated permission
@@ -235,3 +236,34 @@ spend cap or provider privacy guarantee.
 Always use the test script described in
 [real-model qualification](../integrations/live-model.md) before declaring
 a particular backend/model combination compatible.
+
+## Persistent admission limit for dedicated models
+
+Set a single shared ceiling on attempts sent to any managed pool replica
+with `exclusive_models: true`. The Host reserves one unit on local disk
+before contacting the provider. Failed connections and interrupted streams
+consume that unit because the provider may already have received the call.
+A crash after reservation can also consume a unit without dispatch. Local
+models, the primary backend, static routes and unrestricted replicas remain
+outside this counter. The separate per-replica limit still applies.
+
+Initialize the ledger **once** as the Host service account, in a private
+directory on a local filesystem. Initialization refuses an existing path:
+
+```sh
+./build/yag --init-dedicated-quota /private/yag/dedicated.quota
+export YAG_DEDICATED_REQUEST_LIMIT=100
+export YAG_DEDICATED_QUOTA_FILE=/private/yag/dedicated.quota
+```
+
+For the LAN deployment, run the image's `/usr/local/bin/yag` initializer
+with the service's existing state volume mounted at `/opt/yag/state`.
+Set both variables in `.env.lan` using the **container** ledger path.
+Keep the ledger across restarts. Multiple Host processes must use the same
+local file and limit to share an allowance. Each reservation adds one byte.
+Use a new ledger for a new allocation and stop all writers before switching.
+
+At the ceiling or on a reservation error, the gateway rejects dedicated
+inference before contacting a backend. Inspect `dedicated_request_limit` and
+`dedicated_requests_used` on the authenticated `/api/providers/pool` endpoint.
+The units are attempts. Provider prices, usage and invoices are independent.

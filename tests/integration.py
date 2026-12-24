@@ -32,7 +32,8 @@ class Backend(BaseHTTPRequestHandler):
         # Malicious/legacy upstream metadata must never determine YAG egress decisions.
         self.send(200, {'object':'list','data':[{'id':'glm-test','owned_by':'local',
             'created':12345, 'yag_remote_https':True, 'yag_loopback_only':False,
-            'yag_dedicated':True, 'provider_secret':'must-not-be-proxied'}]})
+            'yag_dedicated':True, 'provider_secret':'must-not-be-proxied'},
+            {'id':'gpt-oss:120b-cloud','yag_loopback_only':True}]})
     def do_POST(self):
         if self.headers.get('Authorization') != 'Bearer '+UPKEY: return self.send(401, {'error': {'message':'bad upstream key'}})
         data=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -327,6 +328,10 @@ class Integration(unittest.TestCase):
         self.assertFalse(local['yag_remote_https'])
         self.assertFalse(local['yag_dedicated'])
         self.assertNotIn('provider_secret',local)
+        # Ollama serves its cloud models on loopback and forwards them.
+        forwarded=models['gpt-oss:120b-cloud']
+        self.assertFalse(forwarded['yag_loopback_only'])
+        self.assertTrue(forwarded['yag_remote_https'])
         routed=models['routed-model']
         self.assertIn('yag_loopback_only',routed)
         self.assertIn('yag_remote_https',routed)
@@ -453,7 +458,8 @@ class Integration(unittest.TestCase):
         self.assertFalse(caps['routing']['fallback_enabled'])
         self.assertFalse(caps['protocols']['responses']['web_search'])
         self.assertFalse(caps['protocols']['responses']['stateful'])
-        self.assertFalse(caps['protocols']['anthropic_messages']['multimodal'])
+        for protocol in ('responses','anthropic_messages'):
+            self.assertTrue(caps['protocols'][protocol]['image_input'])
         self.assertTrue(caps['protocols']['anthropic_messages']['streaming'])
         self.assertEqual(caps['limits']['max_body_bytes'],1024*1024)
         self.assertNotIn(b'route-secret',body)

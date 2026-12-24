@@ -93,6 +93,12 @@ def _read(path, identity):
     return dict(_aliases(obj))
 
 
+def configured_aliases(directory):
+    """Return only alias names for deployment checks running as the vault owner."""
+    vault = _private_parent(Path(directory) / 'providers.age')
+    return set(_read(vault, vault.parent / 'identity.txt'))
+
+
 def _encrypt(keys, recipient):
     if not RECIPIENT.fullmatch(recipient):
         raise ValueError('Expected a valid age recipient public key')

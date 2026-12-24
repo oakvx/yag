@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Operator-declared capabilities can reject known unsupported features."""
+import datetime
+import hashlib
 import json
+from pathlib import Path
+import tempfile
+from release_gate_test import valid_report
 import os
 import socket
 import subprocess
@@ -18,6 +23,19 @@ class CapabilityPolicy(unittest.TestCase):
         with socket.socket() as s:
             s.bind(('127.0.0.1',0))
             cls.port=s.getsockname()[1]
+        model = 'reviewed-only'
+        fingerprint = hashlib.sha256(model.encode()).hexdigest()
+        report = dict(valid_report(), model_id_sha256=fingerprint,
+                      measured_at_utc=datetime.datetime.now(datetime.timezone.utc).isoformat())
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / f"{report['gateway_commit']}-{fingerprint}-{report['ollama_manifest_sha256']}.json"
+            path.write_text(json.dumps(report), encoding='utf-8')
+            script = Path(__file__).resolve().parents[1] / 'scripts' / 'model_capability_lookup.py'
+            result = subprocess.run([sys.executable, str(script), '--directory', temp,
+                                     '--model', model, '--commit', report['gateway_commit'],
+                                     '--manifest', report['ollama_manifest_sha256'], '--host-record'],
+                                    check=True, capture_output=True, text=True)
+            reviewed = json.loads(result.stdout)
         env=dict(os.environ,YAG_BIND='127.0.0.1',YAG_PORT=str(cls.port),
             YAG_API_KEY=KEY,YAG_UPSTREAM_KEY=UPKEY,YAG_TIMEOUT='3',
             YAG_UPSTREAM_URL=f'http://127.0.0.1:{cls.backend.server_port}/v1',
@@ -25,6 +43,10 @@ class CapabilityPolicy(unittest.TestCase):
                 {'model':'response-echo','features':[]},
                 {'model':'response-tools','features':['function_tools']},
                 {'model':'response-stream','features':['streaming']}]),
+            YAG_REVIEWED_MODEL_RUNS=json.dumps([
+                reviewed,
+                {'model':'expired','gateway_commit':'a'*40,
+                 'ollama_manifest_sha256':'c'*64,'measured_at_unix':1}]),
             YAG_ENFORCE_MODEL_CAPABILITIES='1',
             NO_PROXY='127.0.0.1,localhost')
         cls.proc=subprocess.Popen([sys.argv[1]],env=env,
@@ -45,7 +67,19 @@ class CapabilityPolicy(unittest.TestCase):
     def test_registry_is_not_model_verification(self):
         status,_,body=request(self.port,'GET','/api/models/capabilities')
         self.assertEqual(status,200,body)
-        self.assertFalse(json.loads(body)['verified'])
+        registry = json.loads(body)
+        self.assertFalse(registry['verified'])
+        self.assertNotIn('reviewed-only', [row['model'] for row in registry['data']])
+        self.assertEqual([row['model'] for row in registry['reviewed_runs']], ['reviewed-only'])
+        self.assertEqual(registry['reviewed_runs'][0]['ollama_manifest_sha256'], 'c'*64)
+
+    def test_invalid_reviewed_records_fail_at_startup(self):
+        for raw in ('{}', '[null]', '[{"model":"incomplete"}]'):
+            with self.subTest(raw=raw):
+                env = dict(os.environ, YAG_API_KEY=KEY, YAG_REVIEWED_MODEL_RUNS=raw)
+                result = subprocess.run([sys.argv[1]], env=env, timeout=2, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(b'YAG_REVIEWED_MODEL_RUNS', result.stderr)
 
     def test_denied_chat_features(self):
         p={'model':'response-echo','messages':[{'role':'user','content':'Hello'}]}

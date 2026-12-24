@@ -68,10 +68,10 @@ const STATUS_ENTRIES: StatusEntry[] = [
     subsystem: "Console",
     status: "implemented",
     statusText: "Implemented",
-    summary: "Session-only key storage, status/model inspection, cancellable text chat, and copyable curl commands.",
+    summary: "Chat with files and images, a mark that shows where each model runs, copy-ready settings and keys for Claude Code, Codex and other apps, and a built-in manual. It loads nothing from the internet.",
     evidence: "console/src/main.tsx · tests/control_plane.py",
     evidenceHref: `${BLOB_URL}/console/src/main.tsx`,
-    caveats: "Browser playground handles text chat only — API clients execute tools themselves.",
+    caveats: "The Console chat does not run tools — API clients execute them themselves.",
   },
   {
     id: "responses-mock",
@@ -79,10 +79,10 @@ const STATUS_ENTRIES: StatusEntry[] = [
     subsystem: "Protocols",
     status: "mock",
     statusText: "Mock-Tested",
-    summary: "Translates text, instructions, function tools, and namespace functions to Chat; reconstructs numbered SSE events.",
+    summary: "Translates text, reasoning, images, function tools, and namespace functions to Chat; reconstructs numbered SSE events.",
     evidence: "host/src/protocols/openai_responses/ · tests/responses.py",
     evidenceHref: `${BLOB_URL}/tests/responses.py`,
-    caveats: "Pinned Codex CLI 0.167.0 completed text + shell-tool cycles against a deterministic mock backend only; web_search and stateful store:true are unsupported.",
+    caveats: "Codex CLI 0.180.0 completes text + shell-tool cycles against the CI mock backend; web_search and stateful store:true are unsupported.",
   },
   {
     id: "anthropic-mock",
@@ -90,21 +90,21 @@ const STATUS_ENTRIES: StatusEntry[] = [
     subsystem: "Protocols",
     status: "mock",
     statusText: "Mock-Tested",
-    summary: "Translates text, system blocks, and function tool_use / tool_result in non-streaming and SSE modes.",
+    summary: "Translates text, thinking, images, system blocks, and function tool_use / tool_result in non-streaming and SSE modes.",
     evidence: "host/src/protocols/anthropic/ · tests/anthropic.py",
     evidenceHref: `${BLOB_URL}/tests/anthropic.py`,
-    caveats: "Claude Code CLI completed streaming text + local Read tool against an isolated mock backend only; no multimodal, prompt caching, native thinking, or count_tokens.",
+    caveats: "Claude Code CLI 2.1.358 completes streaming text + local Read tool against the CI mock backend; no prompt caching, server tools, or count_tokens.",
   },
   {
     id: "real-models",
     component: "Live Inference Model & Full Agent CLI Compatibility",
     subsystem: "Qualification",
     status: "unverified",
-    statusText: "Real-Model Unverified",
+    statusText: "Partly Verified",
     summary: "End-to-end compatibility of Codex CLI, Claude Code, and multi-turn tool replay against real model servers.",
     evidence: "docs/integrations/live-model.md · docs/integrations/real-model.md",
     evidenceHref: REPO_LINKS.liveModelDoc,
-    caveats: "Explicitly unverified. Different inference engines serialize tool deltas and finish reasons differently.",
+    caveats: "Text and tool replay passed through all three protocols with Qwen3 0.6B on llama.cpp (CPU), and Claude Code completed a Read-tool cycle on it. Larger models, GPUs and the Colibri machine are not yet qualified.",
   },
   {
     id: "tls-audit",
@@ -134,7 +134,7 @@ const FILTERS: Array<{ id: "all" | MatrixStatus; label: string }> = [
   { id: "all", label: "All Entries (10)" },
   { id: "implemented", label: "Implemented" },
   { id: "mock", label: "Mock-Tested" },
-  { id: "unverified", label: "Real-Model Unverified" },
+  { id: "unverified", label: "Partly Verified" },
   { id: "absent", label: "Not Implemented" },
   { id: "scope", label: "Out of Scope" },
 ];
@@ -160,14 +160,14 @@ export function StatusPage() {
         eyebrow="Chapter 08 · Qualification Ledger"
         title={
           <>
-            Implemented, mock-tested, <em>and unverified — kept distinct.</em>
+            Implemented, mock-tested, <em>and partly verified — kept distinct.</em>
           </>
         }
         lede="No arbitrary readiness percentages. Expand any row in the engineering ledger below to inspect the exact C source or Python test suite backing it, alongside its current operational caveats."
         meta={[
           { k: "Release stage", v: "0.1.0 Experimental", tone: "amber" },
-          { k: "Automated tests", v: "15 CTest suites (mock upstream)", tone: "moss" },
-          { k: "Live CLI proof", v: "Unverified on real models", tone: "rust" },
+          { k: "Automated tests", v: "24 CTest suites (mock upstream)", tone: "moss" },
+          { k: "Live CLI proof", v: "One small model on CPU", tone: "amber" },
         ]}
       />
 

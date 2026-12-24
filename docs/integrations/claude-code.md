@@ -1,56 +1,71 @@
-# Claude Code CLI — local gateway compatibility
+# Claude Code
 
-A real Claude Code CLI successfully completed (1) a streaming text turn and
-(2) an actual local Read-tool cycle through YAG using a **deterministic mock**
-Chat Completions backend. In the second test, Claude Code read a file under a
-temporary directory, returned the tool result through YAG and received a
-final assistant message.
+Claude Code works with a local model through YAG's Anthropic Messages adapter:
+text, reasoning, images, function tools and token usage, with streaming.
 
-**This is not qualification against a real inference model.** Native thinking
-blocks, exact thinking budgets, image/audio content, native caching, native
-token counting and built-in server tools are not implemented.
+## Set up
 
-## Configuration
-
-Claude Code uses the base URL **without** a trailing `/v1`. Use your
-gateway API key, not the inference provider secret.
+1. Choose a model with **tool support** and give it a **large context**. Claude Code
+   sends up to about 20,000 tokens of instructions and tool definitions before your
+   first word, so 32,768 tokens is the practical minimum and 65,536 or more is better.
+   With Ollama, set `OLLAMA_CONTEXT_LENGTH=65536` for the Ollama server; its default
+   can be as low as 4,096 on computers with little VRAM.
+2. Copy the settings from the Console's **Connect an app** page, or adapt these:
 
 ```sh
-export ANTHROPIC_BASE_URL='http://127.0.0.1:8080'
-export ANTHROPIC_AUTH_TOKEN="$YAG_API_KEY"
-export ANTHROPIC_DEFAULT_SONNET_MODEL='YOUR_MODEL_ID'
+export ANTHROPIC_BASE_URL='http://127.0.0.1:8080'   # no /v1 at the end
+export ANTHROPIC_AUTH_TOKEN='your-yag-api-key'      # the YAG key, not a provider key
+export ANTHROPIC_MODEL='YOUR_MODEL_ID'
 export ANTHROPIC_DEFAULT_OPUS_MODEL='YOUR_MODEL_ID'
+export ANTHROPIC_DEFAULT_SONNET_MODEL='YOUR_MODEL_ID'
 export ANTHROPIC_DEFAULT_HAIKU_MODEL='YOUR_MODEL_ID'
-
-claude -p 'Reply with a greeting.' --model YOUR_MODEL_ID --max-turns 1
+export CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536         # the context of your server
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1   # works without internet
+claude
 ```
 
-An upstream must understand the translated Chat messages, function schemas,
-streaming chunks and optional `reasoning_effort`. YAG never executes tools.
+Without `CLAUDE_CODE_MAX_CONTEXT_TOKENS`, Claude Code assumes that an unknown model
+has a context of 1,000,000 tokens and does not shorten long conversations in time.
 
-## Translation boundaries
+## What to expect
 
-- `thinking.enabled` is mapped to Chat `reasoning_effort=high`; adaptive
-  thinking to `medium`. This cannot enforce token budgets or produce genuine
-  Anthropic thinking output.
-- `context_management` accepts validated `clear_thinking_20251015` hints:
-  YAG cannot replay prior thinking blocks, so none exist to clear. Tool-history
-  clearing is rejected rather than silently discarded.
-- `cache_control` metadata is validated but not applied as native prompt caching.
-- Unknown semantic fields and unsupported content types are rejected.
+- The first request of a session is refused up to three times within milliseconds.
+  Claude Code first tries features that need Anthropic's servers, then continues with
+  the standard format. No inference is started for the refused attempts.
+- The first answer is slow on a CPU or a small GPU, because the server must read all
+  instructions. Later answers reuse that work if the server caches prompts.
+- Very small models understand the protocol but often pick the wrong tool.
 
-## Reproduce local mock verification
+| Message | Meaning |
+| --- | --- |
+| `prompt is too long` | The conversation exceeds the server's context. Increase it or run `/compact`. |
+| `does not support tools` | Choose a model with tool support. |
+| `Inference backend rejected the credential configured in YAG` | Check `YAG_UPSTREAM_KEY`. |
+| HTTP 413 | Increase `YAG_MAX_BODY_BYTES` (at most 8388608). |
+
+## How requests are translated
+
+- `thinking` and `output_config.effort` become Chat `reasoning_effort`; disabled
+  thinking becomes `none`. If a model rejects the setting, YAG retries once without it.
+  Token budgets cannot be enforced.
+- Reasoning returned by the model is shown as thinking when the client asks for it. It
+  carries no signature and is not sent back to the model.
+- Images are forwarded as Chat image parts (PNG, JPEG, GIF, WebP or an HTTPS URL).
+- `cache_control` is accepted but has no effect; caching depends on the server.
+- Tool search, server-side tools such as web search, token counting and unknown fields
+  are refused with a clear error instead of being dropped.
+- YAG never executes tools. Claude Code runs them on your computer.
+
+## Tested
+
+With Claude Code 2.1.358, a complete Read-tool cycle passed with a real model (Qwen3 0.6B
+on llama.cpp, CPU only) and with the deterministic mock server used in CI. This shows that the
+protocol works, not that a given model writes good code. To repeat the mock test:
 
 ```sh
-cmake -S . -B build && cmake --build build -j
 python3 tests/claude_probe.py --host ./build/yag
 python3 tests/claude_probe.py --host ./build/yag --tool-cycle
 ```
 
-The probes use a temporary home directory, private fixture and mock backend,
-without production credentials. The tool-cycle probe grants only the local
-`Read` tool via `--allowedTools Read`. CI records the tested CLI version.
-
-For rejected request diagnostics, enable `YAG_TRACE_ANTHROPIC_SHAPE=1` on a
-**local development instance**. Only allowlisted field names and content-block
-types are printed, not actual prompt contents or credentials.
+To diagnose a refused request, set `YAG_TRACE_ANTHROPIC_SHAPE=1` on a local instance. It
+logs known field names and block types, never prompts or credentials.

@@ -53,8 +53,8 @@ pipeline does not qualify real inference.
 
 **Privacy boundary:** choosing a cloud model sends prompt text and tool
 arguments to the selected provider. There is no per-request consent UI,
-verified pricing, prepaid budget enforcement, native provider-specific API,
-or encrypted-at-rest live secret vault.
+verified pricing, prepaid budget enforcement, or native provider-specific API. Pool alias encryption is available in the
+[optional age vault](native-byok-vault.md).
 
 ## 4. Stress, recovery and cross-platform acceptance
 
@@ -86,8 +86,7 @@ or encrypted-at-rest live secret vault.
 
 ## Outstanding product work
 
-A native encrypted BYOK credential vault, per-model price catalog and spending
-budgets, stronger audited identity infrastructure, complete Anthropic/Gemini
+Physical vault recovery, enforced spending budgets, stronger audited identity infrastructure, complete Anthropic/Gemini
 native protocol adapters, capability-verified routing, full hardware telemetry
 across operating systems, and signed desktop packages require separate design
 and integration work. None of these can be declared done from a mock CI run.

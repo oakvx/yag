@@ -1,5 +1,6 @@
 #include "yag.h"
 #include "yyjson.h"
+#include "anthropic.h"
 #include <curl/curl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,15 +23,45 @@ static int permitted(yyjson_val *object,const char *const *names) {
     }
     return 1;
 }
-static void anthropic_error(int fd,int status) {
-    if(status==400)reply(fd,400,"application/json",
-        "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"Unsupported Messages input: request contains fields or content not supported by this gateway\"}}");
-    else if(status==429)reply(fd,429,"application/json",
-        "{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Upstream rate limit\"}}");
-    else if(status==504)reply(fd,504,"application/json",
-        "{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Upstream timed out\"}}");
-    else reply(fd,502,"application/json",
-        "{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Unsupported or unavailable upstream response\"}}");
+void anthropic_error(int fd,int status,const char *message) {
+    const char *type=status==400?"invalid_request_error":status==404?"not_found_error":
+        status==413?"request_too_large":status==429?"rate_limit_error":status==503?"overloaded_error":"api_error";
+    yyjson_mut_doc *doc=yyjson_mut_doc_new(NULL);
+    yyjson_mut_val *root=doc?yyjson_mut_obj(doc):NULL,*error=NULL;
+    char *json=NULL;
+    if(root && yyjson_mut_obj_add_str(doc,root,"type","error") && (error=yyjson_mut_obj_add_obj(doc,root,"error"))
+        && yyjson_mut_obj_add_str(doc,error,"type",type) && yyjson_mut_obj_add_str(doc,error,"message",message)) {
+        yyjson_mut_doc_set_root(doc,root);
+        json=yyjson_mut_write(doc,0,NULL);
+    }
+    reply(fd,status,"application/json",json?json:
+        "{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"Upstream request failed\"}}");
+    free(json);yyjson_mut_doc_free(doc);
+}
+static void bad_upstream(int fd) {anthropic_error(fd,502,"Unsupported or unavailable upstream response");}
+/* Say what actually went wrong: a retry cannot fix an unknown model, and
+ * clients only compact an overlong conversation when told it is too long. */
+void anthropic_upstream_error(int fd,const chat_outcome *out) {
+    const char *message=out->message[0]?out->message:NULL;
+    if(out->rc==YAG_RESOURCE_BUSY){anthropic_error(fd,503,"Inference pool is at its configured capacity");return;}
+    if(out->rc==CURLE_OPERATION_TIMEDOUT){anthropic_error(fd,504,"Upstream timed out");return;}
+    if(out->rc!=CURLE_OK){bad_upstream(fd);return;}
+    if(chat_credential_rejected(out)) {
+        anthropic_error(fd,502,"Inference backend rejected the credential configured in YAG");return;
+    }
+    if(out->status==400 || out->status==422) {
+        char text[600];
+        if(message && (strstr(message,"context size") || strstr(message,"context length")
+            || strstr(message,"context window"))) {
+            snprintf(text,sizeof text,"prompt is too long: %s",message);message=text;
+        }
+        anthropic_error(fd,400,message?message:"Inference backend rejected the request");return;
+    }
+    if(out->status==404 || out->status==413 || out->status==429) {
+        anthropic_error(fd,(int)out->status,message?message:out->status==429?"Upstream rate limit":
+            "Inference backend rejected the request");return;
+    }
+    anthropic_error(fd,502,message?message:"Unsupported or unavailable upstream response");
 }
 static int cache_hint(yyjson_val *hint) {
     if(!hint)return 1;
@@ -77,7 +108,41 @@ static char *serialize_value(yyjson_val *value) {
     yyjson_mut_doc_free(d);
     return json;
 }
-static int add_text(yyjson_mut_doc *doc,yyjson_mut_val *message,yyjson_val *content) {
+/* Vision-capable backends accept pictures as Chat image_url parts. */
+static int add_image(yyjson_mut_doc *doc,yyjson_mut_val *parts,yyjson_val *item) {
+    const char *const keys[]={"type","source","cache_control",NULL};
+    const char *const inline_keys[]={"type","media_type","data",NULL},*const url_keys[]={"type","url",NULL};
+    const char *const media[]={"image/png","image/jpeg","image/gif","image/webp",NULL};
+    yyjson_val *source=yyjson_obj_get(item,"source"),*kind=yyjson_obj_get(source,"type");
+    if(!permitted(item,keys) || !cache_hint(yyjson_obj_get(item,"cache_control")))return 0;
+    yyjson_mut_val *part=yyjson_mut_obj(doc),*image=yyjson_mut_obj(doc);
+    if(!part || !image || !yyjson_mut_obj_add_str(doc,part,"type","image_url"))return 0;
+    if(yyjson_equals_str(kind,"base64")) {
+        yyjson_val *type=yyjson_obj_get(source,"media_type"),*data=yyjson_obj_get(source,"data");
+        const char *found=NULL;
+        for(int i=0;media[i];i++)if(yyjson_equals_str(type,media[i]))found=media[i];
+        if(!permitted(source,inline_keys) || !found || !string_value(data) || !yyjson_get_len(data))return 0;
+        size_t size=yyjson_get_len(data)+64;
+        char *url=malloc(size);
+        if(!url)return 0;
+        snprintf(url,size,"data:%s;base64,%s",found,yyjson_get_str(data));
+        int ok=yyjson_mut_obj_add_strcpy(doc,image,"url",url);
+        free(url);
+        if(!ok)return 0;
+    } else {
+        yyjson_val *url=yyjson_obj_get(source,"url");
+        if(!yyjson_equals_str(kind,"url") || !permitted(source,url_keys) || !string_value(url)
+            || strncmp(yyjson_get_str(url),"https://",8)
+            || !yyjson_mut_obj_add_val(doc,image,"url",yyjson_val_mut_copy(doc,url)))return 0;
+    }
+    return yyjson_mut_obj_add_val(doc,part,"image_url",image) && yyjson_mut_arr_add_val(parts,part);
+}
+static int is_image(yyjson_val *item) {return yyjson_equals_str(yyjson_obj_get(item,"type"),"image");}
+static int is_thinking(yyjson_val *item) {
+    yyjson_val *type=yyjson_obj_get(item,"type");
+    return yyjson_equals_str(type,"thinking") || yyjson_equals_str(type,"redacted_thinking");
+}
+static int add_text(yyjson_mut_doc *doc,yyjson_mut_val *message,yyjson_val *content,int assistant) {
     if(string_value(content))
         return yyjson_mut_obj_add_val(doc,message,"content",yyjson_val_mut_copy(doc,content));
     if(!yyjson_is_arr(content))return 0;
@@ -90,6 +155,9 @@ static int add_text(yyjson_mut_doc *doc,yyjson_mut_val *message,yyjson_val *cont
     size_t i,max;yyjson_val *item;
     yyjson_arr_foreach(content,i,max,item) {
         yyjson_val *type=yyjson_obj_get(item,"type"),*value=yyjson_obj_get(item,"text");
+        /* Earlier thinking is optional context with no portable Chat field. */
+        if(assistant && is_thinking(item))continue;
+        if(!assistant && is_image(item)) {if(!add_image(doc,parts,item))return 0;continue;}
         if(yyjson_equals_str(type,"tool_use")) {
             yyjson_val *id=yyjson_obj_get(item,"id"),*name=yyjson_obj_get(item,"name");
             yyjson_val *input=yyjson_obj_get(item,"input");
@@ -123,11 +191,12 @@ static int add_text(yyjson_mut_doc *doc,yyjson_mut_val *message,yyjson_val *cont
             ? yyjson_mut_obj_add_val(doc,message,"content",parts)
             : yyjson_mut_obj_add_null(doc,message,"content");
     }
+    if(assistant && !yyjson_mut_arr_size(parts))return yyjson_mut_obj_add_str(doc,message,"content","");
     return yyjson_mut_obj_add_val(doc,message,"content",parts);
 }
 /* Anthropic tool results must precede optional trailing user text. Preserve
  * their order as Chat tool messages, followed by a normal user message. */
-static char *tool_result_text(yyjson_val *value) {
+static char *tool_result_text(yyjson_mut_doc *d,yyjson_mut_val *images,yyjson_val *value) {
     if(!value)return strdup("");
     if(string_value(value))return strdup(yyjson_get_str(value));
     if(!yyjson_is_arr(value))return NULL;
@@ -135,18 +204,20 @@ static char *tool_result_text(yyjson_val *value) {
     size_t i,n;yyjson_val *block;
     yyjson_arr_foreach(value,i,n,block) {
         yyjson_val *text=yyjson_obj_get(block,"text");
+        if(is_image(block)) {if(!add_image(d,images,block))return NULL;continue;}
         if(!permitted(block,keys)
             || !yyjson_equals_str(yyjson_obj_get(block,"type"),"text")
             || !string_value(text) || !cache_hint(yyjson_obj_get(block,"cache_control")))return NULL;
-        if(yyjson_get_len(text)>1024*1024-total)return NULL;
-        total+=yyjson_get_len(text);
-        if(i && ++total>1024*1024)return NULL;
+        if(yyjson_get_len(text)>=1024*1024-total)return NULL;
+        total+=yyjson_get_len(text)+1;
     }
+    if(!total && yyjson_arr_size(value))return strdup("(see the attached image)");
     char *joined=malloc(total+1);if(!joined)return NULL;
     size_t pos=0;
     yyjson_arr_foreach(value,i,n,block) {
         yyjson_val *text=yyjson_obj_get(block,"text");
-        if(i)joined[pos++]='\n';
+        if(is_image(block))continue;
+        if(pos)joined[pos++]='\n';
         size_t length=yyjson_get_len(text);
         memcpy(joined+pos,yyjson_get_str(text),length);pos+=length;
     }
@@ -165,6 +236,7 @@ static int add_tool_results(yyjson_mut_doc *d,yyjson_mut_val *messages,yyjson_va
     size_t i,n;yyjson_val *item;
     yyjson_arr_foreach(content,i,n,item) {
         yyjson_val *type=yyjson_obj_get(item,"type");
+        if(is_image(item)) {if(!add_image(d,user_parts,item))return 0;seen_text=1;continue;}
         if(yyjson_equals_str(type,"text")) {
             yyjson_val *text=yyjson_obj_get(item,"text");
             if(!permitted(item,text_fields) || !string_value(text)
@@ -183,7 +255,7 @@ static int add_tool_results(yyjson_mut_doc *d,yyjson_mut_val *messages,yyjson_va
         if(!permitted(item,allowed) || !string_value(id) || !yyjson_get_len(id)
             || (is_error && !yyjson_is_bool(is_error))
             || !cache_hint(yyjson_obj_get(item,"cache_control")))return 0;
-        char *text=tool_result_text(value);
+        char *text=tool_result_text(d,user_parts,value);
         if(!text)return 0;
         if(is_error && yyjson_get_bool(is_error)) {
             const char *prefix="[Tool execution error]\n";
@@ -210,16 +282,20 @@ static int add_tool_results(yyjson_mut_doc *d,yyjson_mut_val *messages,yyjson_va
     }
     return 2;
 }
-/* Map thinking intent to Chat's coarser reasoning_effort knob. The exact
- * Anthropic budget and native thinking blocks cannot be preserved. */
-static int thinking_valid(yyjson_val *thinking,const char **effort) {
-    *effort=NULL;
+/* Map thinking intent to Chat's coarser reasoning_effort hint. The exact
+ * Anthropic budget cannot be preserved. *visible reports whether the client
+ * asked to receive the reasoning text itself. */
+static int thinking_valid(yyjson_val *thinking,const char **effort,int *visible) {
+    *effort=NULL;*visible=0;
     if(!thinking)return 1;
-    const char *const fields[]={"type","budget_tokens",NULL};
-    yyjson_val *type=yyjson_obj_get(thinking,"type");
+    const char *const fields[]={"type","budget_tokens","display",NULL};
+    yyjson_val *type=yyjson_obj_get(thinking,"type"),*display=yyjson_obj_get(thinking,"display");
     yyjson_val *budget=yyjson_obj_get(thinking,"budget_tokens");
-    if(!permitted(thinking,fields))return 0;
-    if(yyjson_equals_str(type,"disabled"))return budget==NULL;
+    int omitted=yyjson_equals_str(display,"omitted");
+    if(!permitted(thinking,fields)
+        || (display && !yyjson_is_null(display) && !omitted && !yyjson_equals_str(display,"summarized")))return 0;
+    if(yyjson_equals_str(type,"disabled")) {*effort="none";return budget==NULL;}
+    *visible=!omitted;
     if(yyjson_equals_str(type,"adaptive")) {
         if(budget)return 0;
         *effort="medium";return 1;
@@ -230,7 +306,29 @@ static int thinking_valid(yyjson_val *thinking,const char **effort) {
     }
     return 0;
 }
-/* The gateway has no reasoning blocks in its replay representation, so a
+/* output_config holds an explicit effort and an optional JSON schema. Levels
+ * above "high" have no portable Chat equivalent. */
+static int output_config_valid(yyjson_val *config,const char **effort,yyjson_val **schema) {
+    *schema=NULL;
+    if(!config || yyjson_is_null(config))return 1;
+    const char *const fields[]={"effort","format",NULL},*const format_fields[]={"type","schema",NULL};
+    const char *const levels[]={"low","medium","high","xhigh","max",NULL};
+    yyjson_val *level=yyjson_obj_get(config,"effort"),*format=yyjson_obj_get(config,"format");
+    if(!permitted(config,fields))return 0;
+    if(level && !yyjson_is_null(level)) {
+        int found=-1;
+        for(int i=0;levels[i];i++)if(yyjson_equals_str(level,levels[i]))found=i;
+        if(found<0)return 0;
+        if(!*effort || strcmp(*effort,"none"))*effort=levels[found>2?2:found];
+    }
+    if(format && !yyjson_is_null(format)) {
+        *schema=yyjson_obj_get(format,"schema");
+        if(!permitted(format,format_fields) || !yyjson_equals_str(yyjson_obj_get(format,"type"),"json_schema")
+            || !yyjson_is_obj(*schema))return 0;
+    }
+    return 1;
+}
+/* Reasoning blocks are never replayed to the Chat backend, so a
  * clear_thinking-only request is already satisfied without editing content.
  * Tool-result clearing would change history and must remain unsupported. */
 static int context_valid(yyjson_val *context) {
@@ -254,10 +352,10 @@ static int context_valid(yyjson_val *context) {
     }
     return 1;
 }
-static yyjson_mut_doc *convert_request(yyjson_val *root) {
+static yyjson_mut_doc *convert_request(yyjson_val *root,int *visible_thinking) {
     const char *const allowed[]={"model","messages","max_tokens","system",
         "stream","temperature","top_p","stop_sequences","tools","tool_choice","metadata",
-        "thinking","context_management",NULL};
+        "thinking","context_management","output_config",NULL};
     yyjson_val *model=yyjson_obj_get(root,"model"),*items=yyjson_obj_get(root,"messages");
     yyjson_val *max=yyjson_obj_get(root,"max_tokens"),*sys=yyjson_obj_get(root,"system");
     yyjson_val *stream=yyjson_obj_get(root,"stream"),*temp=yyjson_obj_get(root,"temperature");
@@ -265,7 +363,9 @@ static yyjson_mut_doc *convert_request(yyjson_val *root) {
     yyjson_val *thinking=yyjson_obj_get(root,"thinking");
     yyjson_val *context=yyjson_obj_get(root,"context_management");
     const char *reasoning_effort=NULL;
-    if(!thinking_valid(thinking,&reasoning_effort) || !context_valid(context))return NULL;
+    yyjson_val *schema=NULL;
+    if(!thinking_valid(thinking,&reasoning_effort,visible_thinking) || !context_valid(context)
+        || !output_config_valid(yyjson_obj_get(root,"output_config"),&reasoning_effort,&schema))return NULL;
     yyjson_val *metadata=yyjson_obj_get(root,"metadata");
     const char *const meta_fields[]={"user_id",NULL};
     yyjson_val *user_id=yyjson_obj_get(metadata,"user_id");
@@ -287,7 +387,17 @@ static yyjson_mut_doc *convert_request(yyjson_val *root) {
     if(!yyjson_mut_obj_add_val(doc,chat,"model",yyjson_val_mut_copy(doc,model))
         || !yyjson_mut_obj_add_val(doc,chat,"max_tokens",yyjson_val_mut_copy(doc,max))
         || !yyjson_mut_obj_add_bool(doc,chat,"stream",stream && yyjson_get_bool(stream)))goto fail;
+    if(yyjson_is_true(stream) && !yyjson_mut_obj_add_bool(doc,
+        yyjson_mut_obj_add_obj(doc,chat,"stream_options"),"include_usage",1))goto fail;
     if(reasoning_effort && !yyjson_mut_obj_add_str(doc,chat,"reasoning_effort",reasoning_effort))goto fail;
+    if(schema) {
+        yyjson_mut_val *format=yyjson_mut_obj_add_obj(doc,chat,"response_format");
+        yyjson_mut_val *spec=yyjson_mut_obj(doc);
+        if(!format || !spec || !yyjson_mut_obj_add_str(doc,format,"type","json_schema")
+            || !yyjson_mut_obj_add_str(doc,spec,"name","output")
+            || !yyjson_mut_obj_add_val(doc,spec,"schema",yyjson_val_mut_copy(doc,schema))
+            || !yyjson_mut_obj_add_val(doc,format,"json_schema",spec))goto fail;
+    }
     if(sys) {
         char *value=system_text(sys);
         if(!value)goto fail;
@@ -311,7 +421,7 @@ static yyjson_mut_doc *convert_request(yyjson_val *root) {
         }
         yyjson_mut_val *entry=yyjson_mut_obj(doc);
         if(!entry || !yyjson_mut_obj_add_val(doc,entry,"role",yyjson_val_mut_copy(doc,role))
-            || !add_text(doc,entry,content) || !yyjson_mut_arr_add_val(messages,entry))goto fail;
+            || !add_text(doc,entry,content,yyjson_equals_str(role,"assistant")) || !yyjson_mut_arr_add_val(messages,entry))goto fail;
         if(yyjson_equals_str(role,"user") && yyjson_mut_obj_get(entry,"tool_calls"))goto fail;
     }
     if(!yyjson_mut_obj_add_val(doc,chat,"messages",messages))goto fail;
@@ -322,12 +432,19 @@ static yyjson_mut_doc *convert_request(yyjson_val *root) {
         if(!yyjson_is_arr(tools))goto fail;
         yyjson_mut_val *out=yyjson_mut_arr(doc);
         if(!out)goto fail;
-        const char *const tool_fields[]={"name","description","input_schema",NULL};
+        const char *const tool_fields[]={"name","description","input_schema","type","cache_control",
+            "eager_input_streaming","defer_loading","strict",NULL};
         size_t ti,tn;yyjson_val *tool;
         yyjson_arr_foreach(tools,ti,tn,tool) {
             yyjson_val *name=yyjson_obj_get(tool,"name");
             yyjson_val *desc=yyjson_obj_get(tool,"description");
             yyjson_val *schema=yyjson_obj_get(tool,"input_schema");
+            yyjson_val *type=yyjson_obj_get(tool,"type"),*strict=yyjson_obj_get(tool,"strict");
+            /* Deferred tools need server-side tool search. Refusing them makes
+             * Claude Code send the complete tool list instead. */
+            if((type && !yyjson_equals_str(type,"custom")) || (strict && !yyjson_is_bool(strict))
+                || !cache_hint(yyjson_obj_get(tool,"cache_control"))
+                || yyjson_is_true(yyjson_obj_get(tool,"defer_loading")))goto fail;
             if(!permitted(tool,tool_fields) || !string_value(name) || !yyjson_get_len(name)
                 || !yyjson_is_obj(schema) || (desc && !string_value(desc)))goto fail;
             yyjson_mut_val *converted=yyjson_mut_obj(doc),*function=yyjson_mut_obj(doc);
@@ -336,6 +453,7 @@ static yyjson_mut_doc *convert_request(yyjson_val *root) {
                 || !yyjson_mut_obj_add_val(doc,function,"name",yyjson_val_mut_copy(doc,name))
                 || !yyjson_mut_obj_add_val(doc,function,"parameters",yyjson_val_mut_copy(doc,schema))
                 || (desc && !yyjson_mut_obj_add_val(doc,function,"description",yyjson_val_mut_copy(doc,desc)))
+                || (strict && !yyjson_mut_obj_add_val(doc,function,"strict",yyjson_val_mut_copy(doc,strict)))
                 || !yyjson_mut_obj_add_val(doc,converted,"function",function)
                 || !yyjson_mut_arr_add_val(out,converted))goto fail;
         }
@@ -388,45 +506,65 @@ static size_t collect_bytes(void *ctx,long status,const char *mime,const char *b
     buffer->bytes[buffer->size]=0;
     return count;
 }
-static void convert_response(int fd,yyjson_val *root,yyjson_val *model) {
-    yyjson_val *choices=yyjson_obj_get(root,"choices"),*usage=yyjson_obj_get(root,"usage");
+yyjson_mut_val *anthropic_usage(yyjson_mut_doc *doc,yyjson_mut_val *parent,const chat_usage *usage) {
+    yyjson_mut_val *out=yyjson_mut_obj_add_obj(doc,parent,"usage");
+    /* Anthropic counts cached input separately; Chat includes it in the prompt. */
+    yyjson_mut_obj_add_sint(doc,out,"input_tokens",usage->input-usage->cached);
+    if(usage->has_cached)yyjson_mut_obj_add_sint(doc,out,"cache_read_input_tokens",usage->cached);
+    yyjson_mut_obj_add_sint(doc,out,"output_tokens",usage->output);
+    return out;
+}
+static void convert_response(int fd,yyjson_val *root,yyjson_val *model,int visible_thinking) {
+    yyjson_val *choices=yyjson_obj_get(root,"choices");
     yyjson_val *choice=yyjson_arr_get(choices,0),*message=yyjson_obj_get(choice,"message");
     yyjson_val *content=yyjson_obj_get(message,"content"),*finish=yyjson_obj_get(choice,"finish_reason");
     yyjson_val *calls=yyjson_obj_get(message,"tool_calls");
     int has_calls=yyjson_is_arr(calls) && yyjson_arr_size(calls)>0;
-    yyjson_val *input_tokens=yyjson_obj_get(usage,"prompt_tokens"),*output_tokens=yyjson_obj_get(usage,"completion_tokens");
+    int has_text=string_value(content);
+    int length=yyjson_equals_str(finish,"length"),filtered=yyjson_equals_str(finish,"content_filter");
+    const char *thought=visible_thinking?chat_reasoning(message):NULL;
+    chat_usage usage={0};
     if(!yyjson_is_arr(choices) || yyjson_arr_size(choices)!=1
         || !yyjson_equals_str(yyjson_obj_get(message,"role"),"assistant")
-        || (!string_value(content) && !(has_calls && yyjson_is_null(content)))
-        || (has_calls ? !yyjson_equals_str(finish,"tool_calls")
-            : (!yyjson_equals_str(finish,"stop") && !yyjson_equals_str(finish,"length")))
-        || (calls && !yyjson_is_null(calls) && !has_calls)
-        || !yyjson_is_int(input_tokens) || yyjson_get_sint(input_tokens)<0
-        || !yyjson_is_int(output_tokens) || yyjson_get_sint(output_tokens)<0) {
-        anthropic_error(fd,502);return;
+        || (!has_text && !(has_calls && (!content || yyjson_is_null(content))))
+        || (calls && !yyjson_is_null(calls) && !yyjson_is_arr(calls))
+        || (!yyjson_equals_str(finish,"stop") && !length && !filtered
+            && !(has_calls && yyjson_equals_str(finish,"tool_calls")))
+        || !chat_usage_read(yyjson_obj_get(root,"usage"),&usage) || !usage.known) {
+        bad_upstream(fd);return;
     }
     unsigned char entropy[16];
     FILE *random=fopen("/dev/urandom","rb");
-    if(!random){anthropic_error(fd,502);return;}
+    if(!random){bad_upstream(fd);return;}
     int ok=fread(entropy,1,sizeof entropy,random)==sizeof entropy;
     fclose(random);
-    if(!ok){anthropic_error(fd,502);return;}
+    if(!ok){bad_upstream(fd);return;}
     char id[37]="msg_";
     for(size_t i=0;i<16;i++)snprintf(id+4+2*i,3,"%02x",entropy[i]);
     yyjson_mut_doc *doc=yyjson_mut_doc_new(NULL);
-    if(!doc){anthropic_error(fd,502);return;}
+    if(!doc){bad_upstream(fd);return;}
     yyjson_mut_val *result=yyjson_mut_obj(doc);
     yyjson_mut_obj_add_str(doc,result,"type","message");
     yyjson_mut_obj_add_strcpy(doc,result,"id",id);
     yyjson_mut_obj_add_str(doc,result,"role","assistant");
     yyjson_mut_obj_add_val(doc,result,"model",yyjson_val_mut_copy(doc,model));
     yyjson_mut_val *blocks=yyjson_mut_obj_add_arr(doc,result,"content");
-    if(string_value(content) && yyjson_get_len(content)) {
+    if(thought) {
+        yyjson_mut_val *block=yyjson_mut_obj(doc);
+        /* A signature proves Anthropic produced the block. It stays empty. */
+        if(!block || !yyjson_mut_obj_add_str(doc,block,"type","thinking")
+            || !yyjson_mut_obj_add_str(doc,block,"thinking",thought)
+            || !yyjson_mut_obj_add_str(doc,block,"signature","")
+            || !yyjson_mut_arr_add_val(blocks,block)) {
+            yyjson_mut_doc_free(doc);bad_upstream(fd);return;
+        }
+    }
+    if(has_text && yyjson_get_len(content)) {
         yyjson_mut_val *block=yyjson_mut_obj(doc);
         if(!block || !yyjson_mut_obj_add_str(doc,block,"type","text")
             || !yyjson_mut_obj_add_val(doc,block,"text",yyjson_val_mut_copy(doc,content))
             || !yyjson_mut_arr_add_val(blocks,block)) {
-            yyjson_mut_doc_free(doc);anthropic_error(fd,502);return;
+            yyjson_mut_doc_free(doc);bad_upstream(fd);return;
         }
     }
     if(has_calls) {
@@ -438,12 +576,16 @@ static void convert_response(int fd,yyjson_val *root,yyjson_val *model) {
                 || !string_value(id) || !yyjson_get_len(id)
                 || !string_value(name) || !yyjson_get_len(name)
                 || !string_value(arguments)) {
-                yyjson_mut_doc_free(doc);anthropic_error(fd,502);return;
+                yyjson_mut_doc_free(doc);bad_upstream(fd);return;
             }
-            yyjson_doc *parsed=yyjson_read(yyjson_get_str(arguments),yyjson_get_len(arguments),0);
+            /* Calls without parameters may carry no arguments at all. */
+            const char *raw=yyjson_get_len(arguments)?yyjson_get_str(arguments):"{}";
+            yyjson_doc *parsed=yyjson_read(raw,strlen(raw),0);
             yyjson_val *input=parsed?yyjson_doc_get_root(parsed):NULL;
             if(!yyjson_is_obj(input)) {
-                yyjson_doc_free(parsed);yyjson_mut_doc_free(doc);anthropic_error(fd,502);return;
+                yyjson_doc_free(parsed);
+                if(length)continue; /* Cut off by the token limit. */
+                yyjson_mut_doc_free(doc);bad_upstream(fd);return;
             }
             yyjson_mut_val *block=yyjson_mut_obj(doc);
             int valid=block && yyjson_mut_obj_add_str(doc,block,"type","tool_use")
@@ -452,19 +594,17 @@ static void convert_response(int fd,yyjson_val *root,yyjson_val *model) {
                 && yyjson_mut_obj_add_val(doc,block,"input",yyjson_val_mut_copy(doc,input))
                 && yyjson_mut_arr_add_val(blocks,block);
             yyjson_doc_free(parsed);
-            if(!valid){yyjson_mut_doc_free(doc);anthropic_error(fd,502);return;}
+            if(!valid){yyjson_mut_doc_free(doc);bad_upstream(fd);return;}
         }
     }
-    yyjson_mut_obj_add_str(doc,result,"stop_reason",has_calls?"tool_use":
-        yyjson_equals_str(finish,"length")?"max_tokens":"end_turn");
+    yyjson_mut_obj_add_str(doc,result,"stop_reason",length?"max_tokens":filtered?"refusal":
+        has_calls?"tool_use":"end_turn");
     yyjson_mut_obj_add_null(doc,result,"stop_sequence");
-    yyjson_mut_val *usage_result=yyjson_mut_obj_add_obj(doc,result,"usage");
-    yyjson_mut_obj_add_sint(doc,usage_result,"input_tokens",yyjson_get_sint(input_tokens));
-    yyjson_mut_obj_add_sint(doc,usage_result,"output_tokens",yyjson_get_sint(output_tokens));
+    anthropic_usage(doc,result,&usage);
     yyjson_mut_doc_set_root(doc,result);
     char *json=yyjson_mut_write(doc,0,NULL);
     if(json)reply(fd,200,"application/json",json);
-    else anthropic_error(fd,502);
+    else bad_upstream(fd);
     free(json);yyjson_mut_doc_free(doc);
 }
 /* Optional local-only rejection diagnostics. Print static protocol field names,
@@ -534,29 +674,42 @@ static void diagnostic_shape(yyjson_val *root) {
     }
     fprintf(stderr,"\n");
 }
+/* Name the rejected top-level field when it is a known protocol field. Other
+ * names come from the client and are never echoed. */
+static void unsupported_request(int fd,yyjson_val *root) {
+    const char *const named[]={"top_k","service_tier","container","mcp_servers","speed","betas",
+        "inference_geo","cache_control",NULL};
+    char message[256]="Unsupported Messages input: request contains fields or content not supported by this gateway";
+    for(int i=0;named[i];i++)if(yyjson_obj_get(root,named[i])) {
+        size_t used=strlen(message);
+        snprintf(message+used,sizeof message-used," (%s)",named[i]);break;
+    }
+    diagnostic_shape(root);
+    anthropic_error(fd,400,message);
+}
 void anthropic_messages_handle(int fd,const yag_config *cfg,const char *body,size_t size) {
     yyjson_doc *request=yyjson_read(body,size,0);
     yyjson_val *root=request?yyjson_doc_get_root(request):NULL;
-    yyjson_mut_doc *translated=convert_request(root);
-    if(!translated){diagnostic_shape(root);anthropic_error(fd,400);yyjson_doc_free(request);return;}
+    int visible_thinking=0;
+    yyjson_mut_doc *translated=convert_request(root,&visible_thinking);
+    if(!translated){unsupported_request(fd,root);yyjson_doc_free(request);return;}
     char *json=yyjson_mut_write(translated,0,NULL);
     yyjson_mut_doc_free(translated);
-    if(!json){anthropic_error(fd,502);yyjson_doc_free(request);return;}
+    if(!json){bad_upstream(fd);yyjson_doc_free(request);return;}
     const char *model=yyjson_get_str(yyjson_obj_get(root,"model"));
-    yyjson_val *requested_stream=yyjson_obj_get(root,"stream");
-    if(requested_stream && yyjson_get_bool(requested_stream)) {
-        anthropic_stream_handle(fd,cfg,model,json);
+    if(yyjson_is_true(yyjson_obj_get(root,"stream"))) {
+        anthropic_stream_handle(fd,cfg,model,json,visible_thinking);
         free(json);yyjson_doc_free(request);return;
     }
     response_buffer data={0};
-    long status=0;
-    int rc=upstream_for_model(cfg,model,"/chat/completions",json,strlen(json),collect_bytes,&data,&status,fd);
-    if(rc!=CURLE_OK || status<200 || status>=300)
-        anthropic_error(fd,rc==YAG_RESOURCE_BUSY?503:rc==CURLE_OPERATION_TIMEDOUT?504:status==429?429:502);
+    chat_outcome outcome;
+    chat_exchange(cfg,model,json,collect_bytes,&data,fd,&outcome);
+    if(outcome.rc!=CURLE_OK || outcome.status<200 || outcome.status>=300)anthropic_upstream_error(fd,&outcome);
     else {
         yyjson_doc *backend=yyjson_read(data.bytes,data.size,0);
-        convert_response(fd,backend?yyjson_doc_get_root(backend):NULL,yyjson_obj_get(root,"model"));
+        convert_response(fd,backend?yyjson_doc_get_root(backend):NULL,yyjson_obj_get(root,"model"),visible_thinking);
         yyjson_doc_free(backend);
     }
+    chat_outcome_free(&outcome);
     free(json);free(data.bytes);yyjson_doc_free(request);
 }

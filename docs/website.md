@@ -36,7 +36,8 @@ refreshing repository counts or navigating.
 - The lower line shows the latest bundled commit. Search remains available
   through Ctrl/Cmd+K, `/`, or **Options → Search all destinations**.
 
-Two public GitHub requests refresh the counts on opening the console and at
+The page contains its fonts and works without internet. Two public GitHub requests
+refresh the counts on opening the console and at
 most once every five minutes while the page is visible. No credentials are
 included. Network errors and rate limits keep the last dated snapshot; an
 unknown count is shown as a dash, never a fabricated zero. `npm run build`

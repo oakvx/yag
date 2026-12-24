@@ -540,11 +540,12 @@ export function ProtocolsPage() {
                   Mock qualification ≠ real-model certification.
                 </h3>
                 <p className="mt-2.5 text-[13.5px] leading-relaxed text-muted">
-                  Pinned <strong className="text-paper">Codex CLI 0.167.0</strong> (text + local{" "}
+                  <strong className="text-paper">Codex CLI 0.180.0</strong> (text + local{" "}
                   <code className="font-xmb text-[12px]">exec_command</code>) and{" "}
-                  <strong className="text-paper">Claude Code CLI</strong> (streaming text + local Read tool) passed
-                  isolated tests against a deterministic mock backend. Compatibility with real inference models and
-                  full CLI toolchains remains <strong className="text-rust">unverified</strong>.
+                  <strong className="text-paper">Claude Code CLI</strong> (streaming text + local Read tool) pass
+                  isolated tests against a deterministic mock backend. Claude Code also completed a tool cycle with one
+                  small real model. Larger models and full CLI toolchains remain{" "}
+                  <strong className="text-rust">unverified</strong>.
                 </p>
                 <div className="mt-4 flex flex-wrap gap-2">
                   <RouteLink to="/status" className="btn btn-outline">

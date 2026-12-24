@@ -23,7 +23,7 @@ extract('server-routes-redact', 'host/src/http/server.c', 'else if(!strcmp(uri,"
 extract('config-routes', 'host/src/core/config.c', 'const yag_config *config_for_model(', 11);
 extract('openai-upstream', 'host/src/inference/openai.c', 'int upstream_for_model(', 'static size_t proxy_write(');
 extract('responses-adapter', 'host/src/protocols/openai_responses/request.c', 'const char *const top[]', 'yyjson_val *include=');
-extract('anthropic-adapter', 'host/src/protocols/anthropic/messages.c', 'static int thinking_valid(', '/* The gateway has no reasoning blocks');
+extract('anthropic-adapter', 'host/src/protocols/anthropic/messages.c', 'static int thinking_valid(', '/* output_config holds an explicit effort');
 extract('cmake-build', 'CMakeLists.txt', null, 13);
 extract('tests-contract', 'tests/anthropic.py', '    def test_streaming_text_event_order(', '    def test_streaming_tool_blocks(');
 extract('adaptive-scheduler', 'host/src/core/scheduler.c', 'static void refresh_adaptive_capacity(', 'static int has_capacity(');

@@ -62,6 +62,12 @@ static int model_may_use_url(const yag_pool_backend *backend,const char *id) {
     return 0;
 }
 
+/* Ollama answers for its cloud models on loopback too, then forwards them to
+ * ollama.com. Their names end in ":cloud" or "-cloud". */
+static int named_as_cloud(const char *id) {
+    size_t length=strlen(id);
+    return length>6 && (!strcmp(id+length-6,":cloud") || !strcmp(id+length-6,"-cloud"));
+}
 /* Caller holds cfg->lock. Fail conservatively whenever any eligible route
  * could take a model beyond the default loopback backend. */
 static void model_transport_locked(const yag_config *cfg,const char *id,
@@ -78,6 +84,7 @@ static void model_transport_locked(const yag_config *cfg,const char *id,
         if(!endpoint_loopback(backend->url))*loopback_only=0;
         if(!strncmp(backend->url,"https://",8))*remote_https=1;
     }
+    if(named_as_cloud(id)) { *loopback_only=0;*remote_https=1; }
 }
 
 static void models_respond(int fd,const yag_config *cfg,const char *model_id) {

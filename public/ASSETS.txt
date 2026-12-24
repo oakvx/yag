@@ -4,6 +4,10 @@ The interface uses a neutral sans-serif stack and project-drawn glyphs.
 Boot, navigation, trophy and ambient sounds use original procedural synthesis.
 Optional replacements must be original or appropriately licensed for deployment.
 
+Text fonts, included in the page (SIL Open Font License 1.1):
+  src/fonts/noto-sans-latin-wght-normal.woff2       public/fonts/NotoSans-OFL.txt
+  src/fonts/jetbrains-mono-latin-wght-normal.woff2  public/fonts/JetBrainsMono-OFL.txt
+
 Wordmark:
   public/fonts/PS4-Logo.otf
   public/fonts/YAG-Boot-Display.woff2

@@ -173,6 +173,78 @@ class ResourcePool(unittest.TestCase):
         self.assertEqual(self.status()["data"][1]["requests_reserved"],0)
         self.assertEqual(self.post()[0],200)
 
+    def test_durable_dedicated_quota_survives_concurrency_and_restart(self):
+        ledger = Path(self.temp.name) / "quota"
+        subprocess.run([self.binary, "--init-dedicated-quota", str(ledger)], check=True)
+        replica = {"url": self.replica_url, "models": ["slow"], "exclusive_models": True}
+        settings = {"YAG_DEDICATED_REQUEST_LIMIT": "2", "YAG_DEDICATED_QUOTA_FILE": str(ledger),
+                    "YAG_FALLBACK_TO_DEFAULT": "1"}
+        self.launch(replica, **settings)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
+            statuses = sorted(result[0] for result in executor.map(lambda _: self.post(), range(5)))
+        self.assertEqual(statuses, [200, 200, 503, 503, 503])
+        pool = self.status()
+        self.assertEqual(pool["dedicated_requests_used"], 2)
+        self.assertEqual(pool["data"][1]["attempts"], 2)
+        self.assertEqual(pool["data"][1]["requests_reserved"], 2)
+        self.assertEqual(pool["data"][0]["attempts"], 0)
+        self.stop()
+        self.assertNotEqual(subprocess.run([self.binary, "--init-dedicated-quota", str(ledger)],
+                                           capture_output=True).returncode, 0)
+        self.launch(replica, **settings)
+        self.assertEqual(self.post()[0], 503)
+        self.assertEqual(self.status()["data"][1]["attempts"], 0)
+        code, _, _ = request(self.port, "POST", "/v1/chat/completions",
+                             {"model": "ordinary", "messages": []})
+        self.assertEqual(code, 200)
+
+    def test_two_hosts_share_a_single_allowance(self):
+        ledger = Path(self.temp.name) / "quota"
+        subprocess.run([self.binary, "--init-dedicated-quota", str(ledger)], check=True)
+        other = type(self)()
+        other.setUp()
+        self.addCleanup(other.tearDown)
+        replica = {"url": self.replica_url, "models": ["slow"], "exclusive_models": True}
+        settings = {"YAG_DEDICATED_REQUEST_LIMIT": "1", "YAG_DEDICATED_QUOTA_FILE": str(ledger)}
+        self.launch(replica, **settings)
+        other.launch(replica, **settings)
+        barrier = threading.Barrier(2)
+        def submit(host):
+            barrier.wait(timeout=5)
+            return host.post()[0]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+            statuses = sorted(executor.map(submit, (self, other)))
+        self.assertEqual(statuses, [200, 503])
+        for host in (self, other):
+            self.assertEqual(host.status()["dedicated_requests_used"], 1)
+
+    def test_failed_connection_consumes_durable_reservation(self):
+        ledger = Path(self.temp.name) / "quota"
+        subprocess.run([self.binary, "--init-dedicated-quota", str(ledger)], check=True)
+        with socket.socket() as offline:
+            offline.bind(("127.0.0.1", 0))
+            replica = {"url": f"http://127.0.0.1:{offline.getsockname()[1]}/v1",
+                       "models": ["slow"], "exclusive_models": True}
+            self.launch(replica, YAG_DEDICATED_REQUEST_LIMIT="1",
+                        YAG_DEDICATED_QUOTA_FILE=str(ledger), YAG_FALLBACK_TO_DEFAULT="1")
+            self.assertEqual(self.post()[0], 502)
+            self.assertEqual(self.post()[0], 503)
+        self.assertEqual(self.status()["data"][0]["attempts"], 0)
+
+    def test_durable_quota_rejects_missing_or_foreign_file(self):
+        ledger = Path(self.temp.name) / "quota"
+        env = dict(os.environ, YAG_API_KEY=KEY, YAG_DEDICATED_REQUEST_LIMIT="2",
+                   YAG_DEDICATED_QUOTA_FILE=str(ledger))
+        for content in (None, b"unrelated file"):
+            if content is not None:
+                ledger.write_bytes(content)
+                ledger.chmod(0o600)
+            result = subprocess.run([self.binary], env=env, timeout=3, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"YAG_DEDICATED_QUOTA_FILE", result.stderr)
+            if content is not None:
+                self.assertEqual(ledger.read_bytes(), content)
+
     def test_bounded_wait_wakes_after_release(self):
         self.launch({"url":self.replica_url,"models":["not-slow"]},
                     YAG_POOL_WAIT_MS="1600")

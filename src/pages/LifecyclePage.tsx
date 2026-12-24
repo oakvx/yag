@@ -190,7 +190,7 @@ if (cancel_fd >= 0 && peer_closed(cancel_fd)) {
         output: "Synthesized Chat Completions JSON payload",
         whatHappens:
           "Validates allowlisted top-level keys, enforces store=false, turns instructions into a system message, maps max_output_tokens → max_tokens, and flattens namespace tools to namespace__fn.",
-        failureModes: "400 on store:true, previous_response_id, web_search, multimodal inputs, or unknown fields.",
+        failureModes: "400 on store:true, previous_response_id, web_search, audio or file inputs, or unknown fields.",
         code: `if (inst && !yyjson_is_null(inst) && !add_message(d, messages, "system", inst)) goto done;
 /* Namespace tool flattened: snprintf(flat, sizeof flat, "%s__%s", ns, name) */`,
       },

@@ -26,11 +26,11 @@ result = client.chat.completions.create(
 print(result.choices[0].message.content)
 ```
 
-The Console's Integrations page generates a cURL example using the current browser origin and discovered model. Never put a real key into a committed example.
+The Console's **Connect an app** page writes this example, and one for curl, with your address and model. Never put a real key into a committed example.
 
-## Anthropic Messages — streaming and text/function tools
+## Anthropic Messages
 
-YAG supports non-streaming requests to `POST /v1/messages` with either `Authorization: Bearer <YAG_API_KEY>` or `x-api-key: <YAG_API_KEY>`. The key authenticates to YAG, not the inference provider. Both headers together are rejected. The adapter supports text, SSE streaming, function-tool definitions, tool-use and tool-result replay, system text blocks and error-marked tool results. It is **not yet a verified drop-in replacement for Claude Code**: token counting, multimodal messages, server-side tools and some request shapes remain unsupported.
+YAG supports streaming and non-streaming requests to `POST /v1/messages` with either `Authorization: Bearer <YAG_API_KEY>` or `x-api-key: <YAG_API_KEY>`. The key authenticates to YAG, not the inference provider. Both headers together are rejected. The adapter supports text, reasoning, images, function tools, tool-result replay and token usage. Token counting and server-side tools are not supported.
 
 For example, when a supported upstream model is running:
 
@@ -47,9 +47,9 @@ Claude Code may authenticate with `ANTHROPIC_AUTH_TOKEN` (sent as `Authorization
 
 Run the [opt-in real-model qualification script](live-model.md) or the [isolated-host probe](real-model.md) against a running YAG gateway and a model you control. Text, SSE and tool-result replay can be checked individually; no real-model checks are executed in the default CI.
 
-## Codex and Claude Code — mock CLI tool cycles verified
+## Codex and Claude Code
 
-Codex CLI 0.167.0 and Claude Code CLI both completed streaming text and local tool execution cycles against a deterministic mock backend. See [Codex](codex.md) and [Claude Code](claude-code.md) for setup and limitations. These tests do not establish compatibility with real inference models; YAG never executes client tools.
+Setup, limits and tested versions: [Codex](codex.md) and [Claude Code](claude-code.md). The Console's **Connect an app** page shows both configurations with your address and model, and can create a separate key for each app.
 
 ## HTTP request interoperability
 

@@ -1,18 +1,22 @@
-#include "yag.h"
-#include "yyjson.h"
+#include "anthropic.h"
 #include <curl/curl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define MAX_SSE_BYTES (4*1024*1024)
 #define MAX_TOOLS 32
+#define PING_SECONDS 5
+enum { NO_BLOCK, TEXT, THINKING };
 typedef struct { char *p; size_t n, cap; } buffer;
 typedef struct { buffer id, name, arguments; int used; } tool;
 typedef struct {
-    int fd, sent, failed, done, finished, text_open, text_seen;
-    int finish_reason, block_index;
-    long input_tokens, output_tokens;
+    int fd, sent, failed, done, finished, visible_thinking;
+    int open, finish_reason, block_index;
+    chat_usage usage;
+    time_t last_event;
+    char error[512];
     size_t received;
     char message_id[37];
     const char *model;
@@ -56,7 +60,8 @@ static int emit(stream *s,const char *name,yyjson_mut_doc *doc,yyjson_mut_val *o
         }
     }
     yyjson_mut_doc_free(doc);
-    if(!ok)s->failed=1;
+    if(ok)s->last_event=time(NULL);
+    else s->failed=1;
     return ok;
 }
 static int begin_message(stream *s) {
@@ -79,29 +84,45 @@ static int begin_message(stream *s) {
     yyjson_mut_obj_add_sint(d,usage,"output_tokens",0);
     return emit(s,"message_start",d,o);
 }
-static int start_text(stream *s) {
-    yyjson_mut_doc *d=yyjson_mut_doc_new(NULL);if(!d)return 0;
-    yyjson_mut_val *o=yyjson_mut_obj(d);
-    yyjson_mut_obj_add_int(d,o,"index",s->block_index);
-    yyjson_mut_val *part=yyjson_mut_obj_add_obj(d,o,"content_block");
-    yyjson_mut_obj_add_str(d,part,"type","text");
-    yyjson_mut_obj_add_str(d,part,"text","");
-    return emit(s,"content_block_start",d,o);
-}
-static int text_delta(stream *s,const char *text) {
-    yyjson_mut_doc *d=yyjson_mut_doc_new(NULL);if(!d)return 0;
-    yyjson_mut_val *o=yyjson_mut_obj(d);
-    yyjson_mut_obj_add_int(d,o,"index",s->block_index);
-    yyjson_mut_val *delta=yyjson_mut_obj_add_obj(d,o,"delta");
-    yyjson_mut_obj_add_str(d,delta,"type","text_delta");
-    yyjson_mut_obj_add_strcpy(d,delta,"text",text);
-    return emit(s,"content_block_delta",d,o);
-}
 static int block_stop(stream *s) {
     yyjson_mut_doc *d=yyjson_mut_doc_new(NULL);if(!d)return 0;
     yyjson_mut_val *o=yyjson_mut_obj(d);
     yyjson_mut_obj_add_int(d,o,"index",s->block_index++);
     return emit(s,"content_block_stop",d,o);
+}
+/* Text and thinking alternate freely; each change closes the current block. */
+static int open_block(stream *s,int kind) {
+    if(s->open==kind)return 1;
+    if(s->open!=NO_BLOCK && !block_stop(s))return 0;
+    s->open=NO_BLOCK;
+    if(kind==NO_BLOCK)return 1;
+    yyjson_mut_doc *d=yyjson_mut_doc_new(NULL);if(!d)return 0;
+    yyjson_mut_val *o=yyjson_mut_obj(d);
+    yyjson_mut_obj_add_int(d,o,"index",s->block_index);
+    yyjson_mut_val *part=yyjson_mut_obj_add_obj(d,o,"content_block");
+    yyjson_mut_obj_add_str(d,part,"type",kind==TEXT?"text":"thinking");
+    yyjson_mut_obj_add_str(d,part,kind==TEXT?"text":"thinking","");
+    /* A signature proves Anthropic produced the block. It stays empty. */
+    if(kind==THINKING)yyjson_mut_obj_add_str(d,part,"signature","");
+    s->open=kind;
+    return emit(s,"content_block_start",d,o);
+}
+static int block_delta(stream *s,int kind,const char *text) {
+    if(!open_block(s,kind))return 0;
+    yyjson_mut_doc *d=yyjson_mut_doc_new(NULL);if(!d)return 0;
+    yyjson_mut_val *o=yyjson_mut_obj(d);
+    yyjson_mut_obj_add_int(d,o,"index",s->block_index);
+    yyjson_mut_val *delta=yyjson_mut_obj_add_obj(d,o,"delta");
+    yyjson_mut_obj_add_str(d,delta,"type",kind==TEXT?"text_delta":"thinking_delta");
+    yyjson_mut_obj_add_strcpy(d,delta,kind==TEXT?"text":"thinking",text);
+    return emit(s,"content_block_delta",d,o);
+}
+/* Hidden reasoning and buffered tool arguments can take minutes on a local
+ * model. Pings keep the client from treating that silence as a dead stream. */
+static int ping(stream *s) {
+    if(time(NULL)-s->last_event<PING_SECONDS)return 1;
+    yyjson_mut_doc *d=yyjson_mut_doc_new(NULL);
+    return d && emit(s,"ping",d,yyjson_mut_obj(d));
 }
 static int tool_start(stream *s,tool *t) {
     yyjson_mut_doc *d=yyjson_mut_doc_new(NULL);if(!d)return 0;
@@ -120,33 +141,32 @@ static int tool_delta(stream *s,tool *t) {
     yyjson_mut_obj_add_int(d,o,"index",s->block_index);
     yyjson_mut_val *delta=yyjson_mut_obj_add_obj(d,o,"delta");
     yyjson_mut_obj_add_str(d,delta,"type","input_json_delta");
-    yyjson_mut_obj_add_strcpy(d,delta,"partial_json",t->arguments.p?t->arguments.p:"{}");
+    yyjson_mut_obj_add_strcpy(d,delta,"partial_json",t->arguments.n?t->arguments.p:"{}");
     return emit(s,"content_block_delta",d,o);
 }
 static int finish_message(stream *s) {
-    if(s->text_open) {
-        if(!block_stop(s))return 0;
-        s->text_open=0;
-    }
-    int tools=0;
+    if(!open_block(s,NO_BLOCK))return 0;
+    int tools=0,truncated=s->finish_reason==2;
     for(int i=0;i<MAX_TOOLS;i++)if(s->tools[i].used) {
         tool *t=&s->tools[i];
-        if(!t->id.n || !t->name.n || !t->arguments.n)return 0;
-        yyjson_doc *parsed=yyjson_read(t->arguments.p,t->arguments.n,0);
-        int valid=parsed && yyjson_is_obj(yyjson_doc_get_root(parsed));
+        /* Calls without parameters may stream no arguments at all. */
+        yyjson_doc *parsed=t->arguments.n?yyjson_read(t->arguments.p,t->arguments.n,0):NULL;
+        int valid=t->id.n && t->name.n && (!t->arguments.n || yyjson_is_obj(yyjson_doc_get_root(parsed)));
         yyjson_doc_free(parsed);
+        /* The token limit cut this call short: never run half a command. */
+        if((!valid || !t->arguments.n) && truncated)continue;
         if(!valid)return 0;
         if(!tool_start(s,t) || !tool_delta(s,t) || !block_stop(s))return 0;
         tools++;
     }
-    const char *stop=tools?"tool_use":s->finish_reason==2?"max_tokens":"end_turn";
+    const char *stop=truncated?"max_tokens":s->finish_reason==4?"refusal":tools?"tool_use":"end_turn";
     if(!tools && s->finish_reason==3)return 0;
     yyjson_mut_doc *d=yyjson_mut_doc_new(NULL);if(!d)return 0;
     yyjson_mut_val *o=yyjson_mut_obj(d),*delta=yyjson_mut_obj_add_obj(d,o,"delta");
     yyjson_mut_obj_add_str(d,delta,"stop_reason",stop);
     yyjson_mut_obj_add_null(d,delta,"stop_sequence");
-    yyjson_mut_val *usage=yyjson_mut_obj_add_obj(d,o,"usage");
-    yyjson_mut_obj_add_sint(d,usage,"output_tokens",s->output_tokens);
+    /* Totals are only known now, so they replace the zeros of message_start. */
+    anthropic_usage(d,o,&s->usage);
     if(!emit(s,"message_delta",d,o))return 0;
     d=yyjson_mut_doc_new(NULL);if(!d)return 0;
     o=yyjson_mut_obj(d);
@@ -162,33 +182,27 @@ static int process_event(stream *s) {
     yyjson_doc *doc=yyjson_read(s->data.p,s->data.n,0);
     yyjson_val *root=doc?yyjson_doc_get_root(doc):NULL;
     yyjson_val *choices=yyjson_obj_get(root,"choices");
+    yyjson_val *error=yyjson_obj_get(root,"error");
     int ok=0;
-    if(!yyjson_is_obj(root) || yyjson_obj_get(root,"error"))goto end;
-    yyjson_val *usage=yyjson_obj_get(root,"usage");
-    if(usage && !yyjson_is_null(usage)) {
-        yyjson_val *in=yyjson_obj_get(usage,"prompt_tokens"),*out=yyjson_obj_get(usage,"completion_tokens");
-        if(!yyjson_is_int(in) || !yyjson_is_int(out) || yyjson_get_sint(in)<0 || yyjson_get_sint(out)<0)goto end;
-        s->input_tokens=(long)yyjson_get_sint(in);
-        s->output_tokens=(long)yyjson_get_sint(out);
+    if(error) {
+        const char *message=valstr(yyjson_obj_get(error,"message"));
+        if(!message)message=valstr(error);
+        if(message)copy_text(s->error,sizeof s->error,message);
+        goto end;
     }
+    if(!yyjson_is_obj(root) || !chat_usage_read(yyjson_obj_get(root,"usage"),&s->usage))goto end;
     if(!yyjson_is_arr(choices) || yyjson_arr_size(choices)>1)goto end;
     if(!yyjson_arr_size(choices)){ok=1;goto end;}
     yyjson_val *choice=yyjson_arr_get(choices,0),*delta=yyjson_obj_get(choice,"delta");
     if(!yyjson_is_obj(delta))goto end;
     yyjson_val *role=yyjson_obj_get(delta,"role"),*content=yyjson_obj_get(delta,"content");
     if(role && !yyjson_is_null(role) && !yyjson_equals_str(role,"assistant"))goto end;
+    const char *thought=s->visible_thinking?chat_reasoning(delta):NULL;
+    if(thought && !block_delta(s,THINKING,thought))goto end;
     if(content && !yyjson_is_null(content)) {
         const char *text=valstr(content);
-        if(!text || s->finished)return 0;
-        if(*text) {
-            for(int i=0;i<MAX_TOOLS;i++)if(s->tools[i].used)goto end;
-            if(!s->text_open) {
-                if(!start_text(s))goto end;
-                s->text_open=1;
-                s->text_seen=1;
-            }
-            if(!text_delta(s,text))goto end;
-        }
+        if(!text || (*text && s->finished))goto end;
+        if(*text && !block_delta(s,TEXT,text))goto end;
     }
     yyjson_val *calls=yyjson_obj_get(delta,"tool_calls");
     if(calls && !yyjson_is_null(calls)) {
@@ -202,11 +216,13 @@ static int process_event(stream *s) {
             yyjson_val *id=yyjson_obj_get(call,"id"),*fn=yyjson_obj_get(call,"function");
             yyjson_val *type=yyjson_obj_get(call,"type");
             if(type && !yyjson_is_null(type) && !yyjson_equals_str(type,"function"))goto end;
-            if(id && (!valstr(id) || !append(&t->id,yyjson_get_str(id),yyjson_get_len(id))))goto end;
+            /* Some runtimes repeat the complete ID in every fragment. */
+            if(id && !yyjson_is_null(id) && (!valstr(id) || ((!t->id.n || strcmp(t->id.p,yyjson_get_str(id)))
+                && !append(&t->id,yyjson_get_str(id),yyjson_get_len(id)))))goto end;
             if(fn) {
                 yyjson_val *name=yyjson_obj_get(fn,"name"),*args=yyjson_obj_get(fn,"arguments");
-                if(name && (!valstr(name) || !append(&t->name,yyjson_get_str(name),yyjson_get_len(name))))goto end;
-                if(args && (!valstr(args) || !append(&t->arguments,yyjson_get_str(args),yyjson_get_len(args))))goto end;
+                if(name && !yyjson_is_null(name) && (!valstr(name) || !append(&t->name,yyjson_get_str(name),yyjson_get_len(name))))goto end;
+                if(args && !yyjson_is_null(args) && (!valstr(args) || !append(&t->arguments,yyjson_get_str(args),yyjson_get_len(args))))goto end;
             }
         }
     }
@@ -215,6 +231,7 @@ static int process_event(stream *s) {
         if(yyjson_equals_str(finish,"stop"))s->finish_reason=1;
         else if(yyjson_equals_str(finish,"length"))s->finish_reason=2;
         else if(yyjson_equals_str(finish,"tool_calls"))s->finish_reason=3;
+        else if(yyjson_equals_str(finish,"content_filter"))s->finish_reason=4;
         else goto end;
         s->finished=1;
     }
@@ -240,7 +257,7 @@ static int line_received(stream *s) {
 }
 static size_t receive(void *context,long status,const char *content_type,const char *bytes,size_t len) {
     stream *s=context;
-    if(status<200 || status>=300)return len;
+    (void)status; /* chat_exchange() delivers successful bodies only. */
     if(strncmp(content_type,"text/event-stream",17))return 0;
     if(!begin_message(s))return 0;
     if(len>MAX_SSE_BYTES || s->received>MAX_SSE_BYTES-len)return 0;
@@ -251,7 +268,7 @@ static size_t receive(void *context,long status,const char *content_type,const c
             if(!line_received(s))return 0;
         } else if(!append(&s->line,bytes+i,1))return 0;
     }
-    return len;
+    return s->done || ping(s)?len:0;
 }
 static void streaming_error(stream *s,const char *message) {
     if(!s->sent)return;
@@ -261,25 +278,23 @@ static void streaming_error(stream *s,const char *message) {
     yyjson_mut_obj_add_strcpy(d,error,"message",message);
     emit(s,"error",d,o);
 }
-void anthropic_stream_handle(int fd,const yag_config *cfg,const char *model,const char *request) {
+void anthropic_stream_handle(int fd,const yag_config *cfg,const char *model,const char *request,int visible_thinking) {
     stream *s=calloc(1,sizeof *s);
-    if(!s){reply(fd,500,"application/json","{\"error\":{\"message\":\"Out of memory\"}}");return;}
-    s->fd=fd;s->model=model;
+    if(!s){anthropic_error(fd,500,"Out of memory");return;}
+    s->fd=fd;s->model=model;s->visible_thinking=visible_thinking;
     unsigned char entropy[16];FILE *f=fopen("/dev/urandom","rb");
     int ok=f && fread(entropy,1,sizeof entropy,f)==sizeof entropy;
     if(f)fclose(f);
-    if(!ok){reply(fd,500,"application/json","{\"error\":{\"message\":\"Cannot generate message ID\"}}");goto done;}
+    if(!ok){anthropic_error(fd,500,"Cannot generate message ID");goto done;}
     memcpy(s->message_id,"msg_",4);
     for(int i=0;i<16;i++)snprintf(s->message_id+4+i*2,3,"%02x",entropy[i]);
-    long status=0;
-    int rc=upstream_for_model(cfg,model,"/chat/completions",request,strlen(request),
-        receive,s,&status,fd);
-    if(rc!=CURLE_OK || status<200 || status>=300 || !s->done
-        || s->line.n || s->data.n || s->failed) {
-        if(s->sent)streaming_error(s,"Upstream stream failed or ended before completion");
-        else reply(fd,rc==YAG_RESOURCE_BUSY?503:rc==CURLE_OPERATION_TIMEDOUT?504:status==429?429:502,
-            "application/json","{\"error\":{\"message\":\"Inference stream unavailable\"}}");
-    }
+    chat_outcome outcome;
+    chat_exchange(cfg,model,request,receive,s,fd,&outcome);
+    if(s->sent) {
+        if(outcome.rc!=CURLE_OK || !s->done || s->line.n || s->data.n || s->failed)
+            streaming_error(s,s->error[0]?s->error:"Upstream stream failed or ended before completion");
+    } else anthropic_upstream_error(fd,&outcome);
+    chat_outcome_free(&outcome);
 done:
     free(s->line.p);free(s->data.p);
     for(int i=0;i<MAX_TOOLS;i++) {

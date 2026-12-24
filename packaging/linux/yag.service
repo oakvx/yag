@@ -1,0 +1,14 @@
+[Unit]
+Description=YAG local AI gateway
+Documentation=https://github.com/oakvx/yag
+After=network-online.target
+
+[Service]
+ExecStart=%h/.local/share/yag/yag --config %h/.config/yag/yag.env
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

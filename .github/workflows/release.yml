@@ -11,7 +11,11 @@ on:
       - "desktop/**"
       - "CMakeLists.txt"
       - "host/**"
+      - "packaging/**"
+      - "scripts/package_host.sh"
       - "scripts/release_verify.py"
+      - "tests/install_smoke.sh"
+      - "tests/service_smoke.sh"
   workflow_dispatch:
 
 permissions:
@@ -27,7 +31,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Stamp native Host version from release tag
@@ -44,36 +48,37 @@ jobs:
           sed -i -E "s/project\(yag VERSION [^ ]+ LANGUAGES C\)/project(yag VERSION $core_version LANGUAGES C)/" CMakeLists.txt
       - name: Install native build dependencies
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
           cache-dependency-path: console/package-lock.json
       - name: Compile and test Host
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          set -euo pipefail
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DYAG_RELEASE_VERSION=${RELEASE_TAG#v}"
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
       - name: Compile React Console
         run: npm ci --prefix console && npm run build --prefix console
       - name: Create native Host archive
+        run: scripts/package_host.sh yag-linux-x86_64.tar.gz
+      - name: Install the archive as a user would
         shell: bash
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+        run: tests/install_smoke.sh yag-linux-x86_64.tar.gz "${RELEASE_TAG#v}"
+      - name: Run the installed systemd user service
+        shell: bash
+        env:
+          YAG_DISPOSABLE_MACHINE: "1"
         run: |
-          set -euo pipefail
-          mkdir -p package/console
-          cp build/yag package/
-          cp -r console/dist package/console/
-          cp README.md package/
-          cp -r docs package/
-          cat > package/RUNTIME.txt <<'EOF'
-          YAG native Host for Linux x86_64
-          Requires a compatible glibc and libcurl4 system runtime.
-          Export YAG_API_KEY (at least 16 characters) and configure the upstream.
-          Start ./yag from this extracted directory.
-          The binary is dynamically linked, not a statically portable executable.
-          Do not expose the listener directly on untrusted networks.
-          EOF
-          tar -C package -czf yag-linux-x86_64.tar.gz .
+          sudo loginctl enable-linger "$USER"
+          for _ in $(seq 50); do [[ -S "/run/user/$(id -u)/bus" ]] && break; sleep .1; done
+          tests/service_smoke.sh yag-linux-x86_64.tar.gz
       - uses: actions/upload-artifact@v7
         with:
           name: yag-host-linux-x86_64
@@ -102,7 +107,7 @@ jobs:
       run:
         working-directory: desktop
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Stamp Desktop version from release tag
@@ -136,7 +141,7 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential \
             curl wget file libxdo-dev libssl-dev librsvg2-dev \
             libayatana-appindicator3-dev patchelf
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
       - uses: dtolnay/rust-toolchain@stable
@@ -173,7 +178,7 @@ jobs:
     steps:
       # Required: the tagged rollback rehearsal calls scripts/release_verify.py
       # from the repository. Artifact-only runners do not have source files.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Run offline release verification regression tests
@@ -262,7 +267,7 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v8
@@ -323,6 +328,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
+          install_note="Linux Host: extract yag-linux-x86_64.tar.gz into a new directory and run: sh install.sh. Changes are listed in CHANGELOG.md."
           release_flags=()
           if [[ "$version" == *-weekly.* ]]; then
             release_flags+=(--prerelease --latest=false)
@@ -349,5 +355,5 @@ jobs:
             gh release create "$GITHUB_REF_NAME" release-assets/* \
               --verify-tag "${release_flags[@]}" \
               --title "YAG $GITHUB_REF_NAME" \
-              --notes "$release_note"
+              --notes "$install_note"$'\n\n'"$release_note"
           fi

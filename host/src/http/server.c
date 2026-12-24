@@ -1,5 +1,6 @@
 #include "yag.h"
 #include "yyjson.h"
+#include "startup.h"
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/time.h>
@@ -236,10 +237,11 @@ static void capabilities(int fd,const yag_config *cfg) {
         "\"image_generations\":{\"mode\":\"upstream_passthrough\"},"
         "\"audio_speech\":{\"mode\":\"upstream_passthrough\"},"
         "\"responses\":{\"streaming\":true,\"function_tools\":true,"
-            "\"namespace_functions\":true,\"stateful\":false,\"web_search\":false},"
+            "\"namespace_functions\":true,\"stateful\":false,\"web_search\":false,"
+            "\"image_input\":true},"
         "\"anthropic_messages\":{\"streaming\":true,\"function_tools\":true,"
             "\"tool_result_replay\":true,\"thinking\":\"best_effort_effort_mapping\","
-            "\"count_tokens\":false,\"multimodal\":false}},"
+            "\"count_tokens\":false,\"image_input\":true}},"
         "\"limits\":{\"max_body_bytes\":%d,\"max_connections\":%d}}",
         cfg->route_count,cfg->fallback_to_default?"true":"false",
         (int)cfg->max_body_bytes,MAX_CONNECTIONS);
@@ -260,11 +262,14 @@ static void asset(int fd,const yag_config *c,const char *uri) {
     else if(ext && !strcmp(ext,".js"))type="text/javascript; charset=utf-8";
     else if(ext && !strcmp(ext,".css"))type="text/css; charset=utf-8";
     else if(ext && !strcmp(ext,".svg"))type="image/svg+xml";
-    char h[512];int n=snprintf(h,sizeof h,
+    else if(ext && !strcmp(ext,".woff2"))type="font/woff2";
+    /* Built files carry a hash of their content in the name. */
+    const char *cache=!strncmp(rel,"/assets/",8)?"public, max-age=31536000, immutable":"no-cache";
+    char h[768];int n=snprintf(h,sizeof h,
         "HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %ld\r\n"
-        "X-Content-Type-Options: nosniff\r\n"
-        "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'\r\n"
-        "Connection: close\r\n\r\n",type,len);
+        "Cache-Control: %s\r\nX-Content-Type-Options: nosniff\r\n"
+        "Content-Security-Policy: default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'\r\n"
+        "Connection: close\r\n\r\n",type,len,cache);
     if(n>0 && (size_t)n<sizeof h && !send_all(fd,h,(size_t)n)) {
         char b[8192];size_t got;
         while((got=fread(b,1,sizeof b,f)))if(send_all(fd,b,got))break;
@@ -273,6 +278,22 @@ static void asset(int fd,const yag_config *c,const char *uri) {
 }
 /* Diagnostics expose route categories only; never log prompt contents,
  * authentication headers, URL query strings or arbitrary path segments. */
+static int hex_digit(char c) {
+    return c>='0' && c<='9'?c-'0':c>='a' && c<='f'?c-'a'+10:c>='A' && c<='F'?c-'A'+10:-1;
+}
+/* Decodes in place; refuses malformed escapes and encoded control bytes. */
+static int percent_decode(char *text) {
+    char *out=text;
+    for(char *in=text;*in;in++) {
+        if(*in=='%') {
+            int high=hex_digit(in[1]),low=high<0?-1:hex_digit(in[2]);
+            if(low<0 || high*16+low<32 || high*16+low==127)return 0;
+            *out++=(char)(high*16+low);in+=2;
+        } else *out++=*in;
+    }
+    *out=0;
+    return 1;
+}
 static const char *trace_route(const char *uri) {
     if(!strcmp(uri,"/health"))return "health";
     if(!strcmp(uri,"/v1/models"))return "models-list";
@@ -503,7 +524,7 @@ static void handle(int fd,yag_config *c) {
             goto done;
         }
     }
-    if(!strcmp(uri,"/api/status") && !strcmp(method,"GET")) { char out[256]; pthread_mutex_lock(&c->lock); unsigned active=c->active; unsigned long total=c->total; pthread_mutex_unlock(&c->lock); snprintf(out,sizeof out,"{\"status\":\"ok\",\"uptime_seconds\":%ld,\"active_connections\":%u,\"total_connections\":%lu}",(long)(time(NULL)-c->started),active,total);reply(fd,200,"application/json",out); }
+    if(!strcmp(uri,"/api/status") && !strcmp(method,"GET")) { char out[320]; pthread_mutex_lock(&c->lock); unsigned active=c->active; unsigned long total=c->total; pthread_mutex_unlock(&c->lock); snprintf(out,sizeof out,"{\"status\":\"ok\",\"version\":\"" YAG_VERSION "\",\"uptime_seconds\":%ld,\"active_connections\":%u,\"total_connections\":%lu}",(long)(time(NULL)-c->started),active,total);reply(fd,200,"application/json",out); }
     else if(!strcmp(uri,"/api/metrics") && !strcmp(method,"GET")) metrics(fd,c);
     else if(!strcmp(uri,"/api/clients") && !strcmp(method,"GET")) clients_status(fd,c);
     else if(!strcmp(uri,"/api/scheduler") && !strcmp(method,"GET")) scheduler_status(fd,c);
@@ -551,7 +572,8 @@ static void handle(int fd,yag_config *c) {
     }
     else if(!strncmp(uri,"/v1/models/",11) && !strcmp(method,"GET")) {
         increment(c,&c->model_list_requests);
-        models_handle_detail(fd,c,uri+11);
+        if(!percent_decode(uri+11))error(fd,404,"Model not found");
+        else models_handle_detail(fd,c,uri+11);
     }
     else if(!strcmp(uri,"/v1/chat/completions") && !strcmp(method,"POST")) {
         increment(c,&c->chat_requests);
@@ -655,7 +677,11 @@ int server_run(yag_config *c) {
      * is handled by another worker thread. */
     struct timeval accept_timeout={.tv_sec=1};
     setsockopt(sock,SOL_SOCKET,SO_RCVTIMEO,&accept_timeout,sizeof accept_timeout);
-    fprintf(stderr,"YAG listening on %s:%s\n",c->bind,c->port);
+    fprintf(stderr,"YAG " YAG_VERSION " listening on %s:%s\n",c->bind,c->port);
+    int any=!strcmp(c->bind,"0.0.0.0") || !strcmp(c->bind,"::"),v6=!any && strchr(c->bind,':');
+    if(startup_console_available(c))fprintf(stderr,"Console: http://%s%s%s:%s/\n",
+        v6?"[":"",any?"localhost":c->bind,v6?"]":"",c->port);
+    else fprintf(stderr,"Console: not found; set YAG_ASSETS to a built console/dist\n");
     int failure=0;
     for(;;){ if(stop_requested)break; int fd=accept(sock,NULL,NULL);
         if(fd<0){

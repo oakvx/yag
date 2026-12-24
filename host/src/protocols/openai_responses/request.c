@@ -14,6 +14,18 @@ static int keys(yyjson_val *obj,const char *const *allowed) {
 static int copy(yyjson_mut_doc *d,yyjson_mut_val *o,const char *key,yyjson_val *v) {
     return v && yyjson_mut_obj_add_val(d,o,key,yyjson_val_mut_copy(d,v));
 }
+/* Images travel to vision-capable backends as Chat image_url parts. Uploaded
+ * file IDs refer to OpenAI storage that no local backend can read. */
+static int add_image(yyjson_mut_doc *d,yyjson_mut_val *parts,yyjson_val *item) {
+    const char *const allowed[]={"type","image_url","detail","file_id",NULL};
+    yyjson_val *url=yyjson_obj_get(item,"image_url"),*detail=yyjson_obj_get(item,"detail"),*file=yyjson_obj_get(item,"file_id");
+    if(!keys(item,allowed) || !isstr(url) || !*yyjson_get_str(url)
+        || (detail && !isstr(detail) && !yyjson_is_null(detail)) || (file && !yyjson_is_null(file)))return 0;
+    yyjson_mut_val *part=yyjson_mut_obj(d),*image=yyjson_mut_obj(d);
+    return part && image && yyjson_mut_obj_add_str(d,part,"type","image_url") && copy(d,image,"url",url)
+        && (!isstr(detail) || copy(d,image,"detail",detail))
+        && yyjson_mut_obj_add_val(d,part,"image_url",image) && yyjson_mut_arr_add_val(parts,part);
+}
 static int add_message(yyjson_mut_doc *d,yyjson_mut_val *arr,const char *role,yyjson_val *content) {
     yyjson_mut_val *m=yyjson_mut_obj(d); if(!m || !yyjson_mut_obj_add_str(d,m,"role",role))return 0;
     if(yyjson_is_str(content)) { if(!copy(d,m,"content",content))return 0; }
@@ -22,6 +34,7 @@ static int add_message(yyjson_mut_doc *d,yyjson_mut_val *arr,const char *role,yy
         size_t i,max; yyjson_val *p;
         const char *const allowed[]={"type","text","annotations","logprobs",NULL};
         yyjson_arr_foreach(content,i,max,p) {
+            if(eq(yyjson_obj_get(p,"type"),"input_image") && !strcmp(role,"user")) {if(!add_image(d,parts,p))return 0;continue;}
             yyjson_val *type=yyjson_obj_get(p,"type"),*text=yyjson_obj_get(p,"text"),*ann=yyjson_obj_get(p,"annotations"),*logs=yyjson_obj_get(p,"logprobs");
             if(!keys(p,allowed) || (!eq(type,"input_text") && !eq(type,"output_text")) || !isstr(text) || (ann && (!yyjson_is_arr(ann) || yyjson_arr_size(ann))) || (logs && (!yyjson_is_arr(logs) || yyjson_arr_size(logs))))return 0;
             yyjson_mut_val *part=yyjson_mut_obj(d); if(!part || !yyjson_mut_obj_add_str(d,part,"type","text") || !copy(d,part,"text",text) || !yyjson_mut_arr_add_val(parts,part))return 0;
@@ -60,27 +73,67 @@ static int add_call(yyjson_mut_doc *d,yyjson_mut_val *messages,yyjson_val *item)
         && copy(d,f,"arguments",args)
         && yyjson_mut_obj_add_val(d,t,"function",f) && yyjson_mut_arr_add_val(calls,t);
 }
-static int add_result(yyjson_mut_doc *d,yyjson_mut_val *messages,yyjson_val *item) {
+/* Tool output is plain text or a list of parts. Chat tool messages carry text
+ * only, so pictures are collected for a user message after the last result. */
+static int add_result(yyjson_mut_doc *d,yyjson_mut_val *messages,yyjson_mut_val *images,yyjson_val *item) {
     const char *const allowed[]={"type","id","call_id","output","status",NULL};
+    const char *const text_fields[]={"type","text",NULL};
     yyjson_val *call=yyjson_obj_get(item,"call_id"),*output=yyjson_obj_get(item,"output");
-    if(!keys(item,allowed) || !replay_metadata(item) || !isstr(call) || !*yyjson_get_str(call) || !isstr(output))return 0;
+    if(!keys(item,allowed) || !replay_metadata(item) || !isstr(call) || !*yyjson_get_str(call))return 0;
     yyjson_mut_val *m=yyjson_mut_obj(d);
-    return m && yyjson_mut_obj_add_str(d,m,"role","tool") && copy(d,m,"tool_call_id",call) && copy(d,m,"content",output) && yyjson_mut_arr_add_val(messages,m);
+    if(!m || !yyjson_mut_obj_add_str(d,m,"role","tool") || !copy(d,m,"tool_call_id",call))return 0;
+    if(isstr(output)) {
+        if(!copy(d,m,"content",output))return 0;
+    } else if(yyjson_is_arr(output)) {
+        size_t i,max,size=1,used=0;yyjson_val *part;
+        yyjson_arr_foreach(output,i,max,part)size+=yyjson_get_len(yyjson_obj_get(part,"text"))+1;
+        char *text=malloc(size);
+        if(!text)return 0;
+        int ok=1;
+        yyjson_arr_foreach(output,i,max,part) {
+            yyjson_val *type=yyjson_obj_get(part,"type"),*value=yyjson_obj_get(part,"text");
+            if(eq(type,"input_image"))ok=add_image(d,images,part);
+            else if((eq(type,"input_text") || eq(type,"output_text")) && keys(part,text_fields) && isstr(value)) {
+                if(used)text[used++]='\n';
+                memcpy(text+used,yyjson_get_str(value),yyjson_get_len(value));used+=yyjson_get_len(value);
+            } else ok=0;
+            if(!ok)break;
+        }
+        text[used]=0;
+        ok=ok && yyjson_mut_obj_add_strcpy(d,m,"content",used?text:"(see the attached image)");
+        free(text);
+        if(!ok)return 0;
+    } else return 0;
+    return yyjson_mut_arr_add_val(messages,m);
+}
+static int flush_images(yyjson_mut_doc *d,yyjson_mut_val *messages,yyjson_mut_val **images) {
+    if(*images && !yyjson_mut_arr_size(*images))return 1;
+    if(*images) {
+        yyjson_mut_val *m=yyjson_mut_obj(d);
+        if(!m || !yyjson_mut_obj_add_str(d,m,"role","user") || !yyjson_mut_obj_add_val(d,m,"content",*images)
+            || !yyjson_mut_arr_add_val(messages,m))return 0;
+    }
+    return (*images=yyjson_mut_arr(d))!=NULL;
 }
 static int translate_input(yyjson_mut_doc *d,yyjson_mut_val *messages,yyjson_val *input) {
     if(isstr(input))return add_message(d,messages,"user",input);
     if(!yyjson_is_arr(input))return 0;
     const char *const allowed[]={"type","role","content","id","status",NULL};
+    yyjson_mut_val *images=NULL;
+    if(!flush_images(d,messages,&images))return 0;
     size_t i,max; yyjson_val *item;
     yyjson_arr_foreach(input,i,max,item) {
         yyjson_val *type=yyjson_obj_get(item,"type"),*role=yyjson_obj_get(item,"role");
+        if(eq(type,"function_call_output")) {if(!add_result(d,messages,images,item))return 0;continue;}
+        /* Earlier reasoning is optional context with no portable Chat field. */
+        if(eq(type,"reasoning"))continue;
+        if(!flush_images(d,messages,&images))return 0;
         if(eq(type,"function_call")) {if(!add_call(d,messages,item))return 0;}
-        else if(eq(type,"function_call_output")) {if(!add_result(d,messages,item))return 0;}
         else if((!type || eq(type,"message")) && keys(item,allowed) && replay_metadata(item) && isstr(role) && (eq(role,"user") || eq(role,"assistant") || eq(role,"system") || eq(role,"developer"))) {
             if(!add_message(d,messages,yyjson_get_str(role),yyjson_obj_get(item,"content")))return 0;
         } else return 0;
     }
-    return 1;
+    return flush_images(d,messages,&images);
 }
 static int tool_identifier(const char *s) {
     size_t n=strlen(s);
@@ -124,8 +177,9 @@ static int append_tool(yyjson_mut_doc *d,yyjson_mut_val *out,yyjson_val *fn,yyjs
         && yyjson_mut_obj_add_val(d,t,"function",f)
         && yyjson_mut_arr_add_val(out,t);
 }
+#define MAX_TOOLS 256
 static int translate_tools(yyjson_mut_doc *d,yyjson_mut_val *chat,yyjson_val *tools) {
-    if(!yyjson_is_arr(tools) || yyjson_arr_size(tools)>64)return 0;
+    if(!yyjson_is_arr(tools) || yyjson_arr_size(tools)>MAX_TOOLS)return 0;
     yyjson_mut_val *out=yyjson_mut_arr(d);if(!out)return 0;
     const char *const ns_fields[]={"type","name","description","tools",NULL};
     size_t i,max;yyjson_val *tool;
@@ -141,7 +195,7 @@ static int translate_tools(yyjson_mut_doc *d,yyjson_mut_val *chat,yyjson_val *to
                 return 0;
             size_t j,count;yyjson_val *fn;
             yyjson_arr_foreach(members,j,count,fn) {
-                if(yyjson_mut_arr_size(out)>=64 || !append_tool(d,out,fn,ns))return 0;
+                if(yyjson_mut_arr_size(out)>=MAX_TOOLS || !append_tool(d,out,fn,ns))return 0;
             }
         } else return 0;
     }
@@ -194,8 +248,9 @@ int responses_parse(const char *body,size_t len,response_request *r,const char *
     if(!chat || !messages)goto done;
     yyjson_mut_doc_set_root(d,chat);
     if(!copy(d,chat,"model",model) || !yyjson_mut_obj_add_bool(d,chat,"stream",r->stream))goto done;
+    if(r->stream && !yyjson_mut_obj_add_bool(d,yyjson_mut_obj_add_obj(d,chat,"stream_options"),"include_usage",1))goto done;
     if(inst && !yyjson_is_null(inst) && !add_message(d,messages,"system",inst))goto done;
-    if(!translate_input(d,messages,input) || !yyjson_mut_obj_add_val(d,chat,"messages",messages)) { *err="Unsupported input item or content; only text messages and function calls/results are supported";goto done; }
+    if(!translate_input(d,messages,input) || !yyjson_mut_obj_add_val(d,chat,"messages",messages)) { *err="Unsupported input item or content; only text, images and function calls/results are supported";goto done; }
     yyjson_val *v=yyjson_obj_get(r->root,"tools");
     if(v && !translate_tools(d,chat,v)) {
         *err="Invalid or unsupported function/namespace tool schema";

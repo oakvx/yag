@@ -24,7 +24,7 @@ const state = {
   conversations: Workspace.load(),
   activeChatId: null,
   temperature: 0.7,
-  maxTokens: 1024,
+  maxTokens: 4096,
   systemPrompt: '',
   relay: null,
   cloudConsent: new Set(), // In-memory only; no implicit cross-session consent.
@@ -433,7 +433,10 @@ async function sendMessage(event) {
   const channel = new Channel()
   channel.onmessage = (event) => {
     if (state.requestId !== requestId) return
-    if (event.kind === 'delta' && typeof event.text === 'string') {
+    if (event.kind === 'thinking' && !assistant.content) {
+      const node = el('messages').lastElementChild?.querySelector('.message-content')
+      if (node) node.textContent = 'Reasoning…'
+    } else if (event.kind === 'delta' && typeof event.text === 'string') {
       assistant.content += event.text
       const node = el('messages').lastElementChild?.querySelector('.message-content')
       if (node) Markdown.render(node, assistant.content)
@@ -670,7 +673,7 @@ el('temperature').addEventListener('input', () => {
 })
 el('maxTokens').addEventListener('change', () => {
   const number = Number(el('maxTokens').value)
-  state.maxTokens = Number.isInteger(number) && number >= 64 && number <= 8192 ? number : 1024
+  state.maxTokens = Number.isInteger(number) && number >= 64 && number <= 8192 ? number : 4096
   el('maxTokens').value = state.maxTokens
 })
 el('systemPrompt').addEventListener('change', () => {

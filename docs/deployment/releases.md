@@ -3,8 +3,12 @@
 GitHub Actions packages **YAG Host** and **YAG Desktop** from the same
 reviewed commit.
 
-- **Linux Host:** native `yag-linux-x86_64.tar.gz` (dynamic glibc/libcurl
-  dependencies), plus the bundled React administration Console and docs.
+- **Linux Host:** native `yag-linux-x86_64.tar.gz` for glibc 2.34 or later with
+  libcurl 4. It contains the Console, documentation, licenses, a per-user
+  installer (`install.sh`) and a systemd user service. The workflow installs,
+  updates, starts and removes this archive before publishing it. To build the same
+  archive locally, run `scripts/package_host.sh OUTPUT.tar.gz` after building the
+  Host and the Console.
 - **Windows Desktop:** unsigned NSIS `.exe` installer.
 - **Linux Desktop:** unsigned `.deb` installer.
 - **macOS Desktop:** unsigned `.dmg` disk image built on `macos-latest`
@@ -13,6 +17,12 @@ reviewed commit.
 **Automatic weekly downloads:** `Publish weekly YAG prerelease` runs every Monday at **06:17 UTC** (GitHub may delay it) and can also be started manually from `main`. It creates at most one immutable tag per UTC week, such as `v0.1.0-weekly.20261116`, using the Monday date. The action requires passing CI and security checks for the precise `main` commit before creating a tag. The tagged `Package and release YAG` workflow checks that evidence again, builds Host plus all three Desktop formats, verifies SHA-256 checksums, produces Sigstore provenance, and publishes a **public GitHub prerelease**.
 
 The weekly release is intended for **experimental testing only**, not deployment certification. It does not bypass the independent Colibri GPU/model acceptance, key-storage requirements, or stable-release approval. It never automatically creates a stable version and will not overwrite a published weekly tag. If the week's tag already points to another commit, the run fails instead of moving it. Manually rerunning the schedule workflow in the same week does not create another release. Other manual builds can still generate 14-day GitHub Actions artifacts without publishing.
+
+**When GitHub has no free runner:** a macOS job sometimes waits 15 minutes for a
+machine and is then cancelled. `retry-lost-runners.yml` reruns such jobs up to five
+times, reusing the packages already built. Jobs that ran and failed still block the
+release. The retry workflow runs from the default branch, so it takes effect once
+merged into `main`.
 
 ## Windows NSIS wizard and source hygiene
 
@@ -85,8 +95,8 @@ claimed solely because the branch exists.
 
 For the first public release, use a reviewed prerelease tag such as
 `v0.1.0-rc.1`. The GitHub workflow marks it **prerelease** and does not make
-it the latest stable version. The CMake Host uses the numeric core of the
-version, while Desktop packaging keeps the full prerelease suffix.
+it the latest stable version. The Host and the Desktop packages report
+the full version, including the prerelease suffix.
 
 A plain stable tag requires explicit repository approval via
 `YAG_STABLE_RELEASE_APPROVED=true`, and should be protected by required
