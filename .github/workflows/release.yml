@@ -11,7 +11,10 @@ on:
       - "desktop/**"
       - "CMakeLists.txt"
       - "host/**"
+      - "packaging/**"
+      - "scripts/package_host.sh"
       - "scripts/release_verify.py"
+      - "tests/install_smoke.sh"
   workflow_dispatch:
 
 permissions:
@@ -50,30 +53,23 @@ jobs:
           cache: npm
           cache-dependency-path: console/package-lock.json
       - name: Compile and test Host
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          set -euo pipefail
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release "-DYAG_RELEASE_VERSION=${RELEASE_TAG#v}"
           cmake --build build --parallel
           ctest --test-dir build --output-on-failure
       - name: Compile React Console
         run: npm ci --prefix console && npm run build --prefix console
       - name: Create native Host archive
+        run: scripts/package_host.sh yag-linux-x86_64.tar.gz
+      - name: Install the archive as a user would
         shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p package/console
-          cp build/yag package/
-          cp -r console/dist package/console/
-          cp README.md package/
-          cp -r docs package/
-          cat > package/RUNTIME.txt <<'EOF'
-          YAG native Host for Linux x86_64
-          Requires a compatible glibc and libcurl4 system runtime.
-          Export YAG_API_KEY (at least 16 characters) and configure the upstream.
-          Start ./yag from this extracted directory.
-          The binary is dynamically linked, not a statically portable executable.
-          Do not expose the listener directly on untrusted networks.
-          EOF
-          tar -C package -czf yag-linux-x86_64.tar.gz .
+        env:
+          RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+        run: tests/install_smoke.sh yag-linux-x86_64.tar.gz "${RELEASE_TAG#v}"
       - uses: actions/upload-artifact@v7
         with:
           name: yag-host-linux-x86_64
@@ -323,6 +319,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
+          install_note='Linux Host: extract `yag-linux-x86_64.tar.gz` into a new directory and run `sh install.sh`. Changes are listed in CHANGELOG.md.'
           release_flags=()
           if [[ "$version" == *-weekly.* ]]; then
             release_flags+=(--prerelease --latest=false)
@@ -349,5 +346,5 @@ jobs:
             gh release create "$GITHUB_REF_NAME" release-assets/* \
               --verify-tag "${release_flags[@]}" \
               --title "YAG $GITHUB_REF_NAME" \
-              --notes "$release_note"
+              --notes "$install_note"$'\n\n'"$release_note"
           fi
