@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — next candidate: v0.1.0-rc.3
+## v0.1.0-rc.3 — 2026-12-24
 
 The first candidate meant to be installed and used, not only evaluated.
 

@@ -126,7 +126,7 @@ export function ChatPage({ chat, chats, models, ollama, modelError, approve, ref
           {busy ? <button type="button" className="send" aria-label="Stop the answer" onClick={() => chats.stop(chat.id)}><Square size={15} fill="currentColor"/></button>
             : <button className="send" aria-label="Send message" disabled={!model || (!text.trim() && !files.length && !images.length)}><ArrowUp size={19}/></button>}</div>
       </div>
-      <p className="save-line">{chats.saving ? 'Chats are saved in this browser, without encryption.' : 'This chat disappears when you close the tab.'} <button type="button" className="link" onClick={toggleSaving}>{chats.saving ? 'Stop saving and erase saved chats' : 'Save chats in this browser'}</button></p>
+      <p className="save-line">{chats.saving ? (chats.storageError ? 'The last changes are not saved.' : chats.unsaved ? 'Saving…' : 'Chats are saved in this browser, without encryption.') : 'This chat disappears when you close the tab.'} <button type="button" className="link" onClick={toggleSaving}>{chats.saving ? 'Stop saving and erase saved chats' : 'Save chats in this browser'}</button></p>
     </form>
   </div>
 }
