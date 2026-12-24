@@ -9,9 +9,9 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { extname, join, resolve, dirname } from 'node:path'
+import { extname, join, relative, resolve, dirname, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -21,6 +21,11 @@ let chrome
 let socket
 
 /* The stand-in Host */
+// Read once, so a request can only name a file of the build.
+const files = new Map(readdirSync(join(root, 'dist'), { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => {
+  const path = join(entry.parentPath, entry.name)
+  return ['/' + relative(join(root, 'dist'), path).split(sep).join('/'), readFileSync(path)]
+}))
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' }
 const model = (id, here, https) => ({ id, object: 'model', yag_loopback_only: here, yag_remote_https: https, yag_dedicated: false })
 const replies = {
@@ -46,11 +51,13 @@ async function hostRequest(request, response) {
   const path = request.url.split('?')[0]
   const json = (status, value) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)) }
   if (!/^\/(api|v1)\//.test(path)) {
-    try {
-      const file = path === '/' ? '/index.html' : path, body = readFileSync(join(root, 'dist', file))
+    const file = path === '/' ? '/index.html' : path, body = files.get(file)
+    if (body) {
       response.writeHead(200, { 'Content-Type': types[extname(file)] || 'application/octet-stream', 'Content-Security-Policy': policy, 'X-Content-Type-Options': 'nosniff' })
       return response.end(body)
-    } catch { response.writeHead(404); return response.end() }
+    }
+    response.writeHead(404)
+    return response.end()
   }
   const key = (request.headers.authorization || '').slice(7)
   if (!['admin-key', 'limited-key'].includes(key)) return json(401, { error: { message: 'Unauthorized' } })
@@ -207,7 +214,8 @@ async function main() {
   await click('Save chats in this browser')
   await say('Compare again')
   await see('12 tokens', '.answer .tools')
-  await delay(900)
+  // The page says so only when it is true, so this wait does not depend on the speed of the disk.
+  await see('Chats are saved in this browser', '.save-line')
   await send('Page.reload')
   await click('Compare again', '.history')
   await see('list', '.answer table')

@@ -652,6 +652,23 @@ class Integration(unittest.TestCase):
         self.assertIn(b'401',exchange(b'wrong',b'100-continue'))
         self.assertIn(b'417',exchange(KEY.encode(),b'invalid'))
 
+    def test_refusal_reaches_a_client_that_is_still_sending(self):
+        # Closing with unread data would reset the connection and lose the reply.
+        large=b'x'*4_000_000
+        for _ in range(10):
+            self.assertEqual(request(self.port,'POST','/v1/chat/completions',large)[0],413)
+            self.assertEqual(request(self.port,'POST','/v1/chat/completions',large[:600_000],key='wrong')[0],401)
+    def test_refusal_does_not_wait_for_a_silent_client(self):
+        with socket.create_connection(('127.0.0.1',self.port),timeout=6) as c:
+            c.sendall(b'POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\n')
+            started=time.monotonic();data=b''
+            while part:=c.recv(4096): data+=part
+            self.assertLess(time.monotonic()-started,1)
+            self.assertIn(b' 401 ',data)
+            # The Host then closes by itself, although this client never does.
+            time.sleep(2.5)
+            with self.assertRaises(OSError):
+                for _ in range(20): c.sendall(b'x'*10);time.sleep(.05)
     def test_size_limit(self):
         s=socket.create_connection(('127.0.0.1',self.port))
         s.sendall(b'POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nContent-Length: 1048577\r\n\r\n')

@@ -31,6 +31,8 @@
 static _Thread_local yag_config *audit_cfg;
 static _Thread_local const char *audit_resource,*audit_method;
 static _Thread_local int audit_written;
+/* Set while the client may still be sending the request being answered. */
+static _Thread_local int request_unread;
 static volatile sig_atomic_t stop_requested=0;
 static void request_stop(int signum) {(void)signum;stop_requested=1;}
 typedef struct { int fd; yag_config *cfg; } client;
@@ -329,6 +331,15 @@ static int recv_before_deadline(int fd,char *dst,size_t cap,
         return got>0?(int)got:-1;
     }
 }
+/* Closing a socket that still holds request data resets the connection, and the
+ * client loses the reply that explains the refusal. End the reply first, then
+ * discard what arrives until the client closes, for two seconds at most. */
+static void finish_reply(int fd) {
+    char discard[16384];
+    struct timespec start={0};clock_gettime(CLOCK_MONOTONIC,&start);
+    if(shutdown(fd,SHUT_WR))return;
+    while(recv_before_deadline(fd,discard,sizeof discard,&start,2)>0) {}
+}
 /* Optional fail-fast guard over *declared* operator capability hints.
  * Unknown model IDs are not presumed capable or incapable; downstream
  * validation remains authoritative. This is not feature discovery. */
@@ -371,6 +382,7 @@ static int capability_rejected(int fd,const yag_config *cfg,yyjson_val *request)
 }
 static void handle(int fd,yag_config *c) {
     audit_cfg=NULL; audit_resource=NULL; audit_method=NULL; audit_written=0;
+    request_unread=1;
     int key_index=-1,scheduler_held=0;
     char *buf=malloc(MAX_HEADER+1); if(!buf){error(fd,500,"Out of memory");return;} size_t used=0,header_len=0;
     struct timespec header_start={0};clock_gettime(CLOCK_MONOTONIC,&header_start);
@@ -462,6 +474,7 @@ static void handle(int fd,yag_config *c) {
     }
     if(transfer_encoding){error(fd,400,"Transfer-Encoding is not supported");goto done;}
     if(!strcmp(method,"POST") && !have_length){error(fd,411,"Content-Length required");goto done;}
+    if(!length)request_unread=0;
     /* Authenticate from headers BEFORE buffering potentially large request bodies.
      * Never let an unauthenticated client monopolize an active worker on a slow POST. */
     int api=!strncmp(uri,"/v1/",4) || !strncmp(uri,"/api/",5);
@@ -510,6 +523,7 @@ static void handle(int fd,yag_config *c) {
         if(n<=0)goto done;
         used+=(size_t)n;
     }
+    request_unread=0;
     char *body=buf+header_len; body[length]=0;
     if(!strcmp(uri,"/health") && !strcmp(method,"GET")){reply(fd,200,"application/json","{\"status\":\"ok\"}");goto done;}
     if(!api){ if(!strcmp(method,"GET"))asset(fd,c,uri);else error(fd,405,"Method not allowed");goto done; }
@@ -660,7 +674,7 @@ done:
     if(scheduler_held)scheduler_release(c,key_index);
     free(buf);
 }
-static void *worker(void *arg) { client *cl=arg; int fd=cl->fd; yag_config *c=cl->cfg; free(cl); struct timeval tv={.tv_sec=15}; setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv); setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv); handle(fd,c); close(fd); pthread_mutex_lock(&c->lock); c->active--;
+static void *worker(void *arg) { client *cl=arg; int fd=cl->fd; yag_config *c=cl->cfg; free(cl); struct timeval tv={.tv_sec=15}; setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&tv,sizeof tv); setsockopt(fd,SOL_SOCKET,SO_SNDTIMEO,&tv,sizeof tv); handle(fd,c); if(request_unread)finish_reply(fd); close(fd); pthread_mutex_lock(&c->lock); c->active--;
     if(!c->active)pthread_cond_broadcast(&c->drained);
     pthread_mutex_unlock(&c->lock); return NULL; }
 int server_run(yag_config *c) {

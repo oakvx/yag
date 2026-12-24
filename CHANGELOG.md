@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — next candidate: v0.1.0-rc.3
+## v0.1.0-rc.3 — 2026-12-24
 
 The first candidate meant to be installed and used, not only evaluated.
 
@@ -39,6 +39,8 @@ The first candidate meant to be installed and used, not only evaluated.
 - Models without reasoning support no longer fail when a client asks for it.
 - `GET /v1/models/{id}` accepts encoded names such as `qwen3%3A8b`.
 - A memory leak while translating Anthropic streams.
+- A refused request with a large body, such as one with too many images, now receives the
+  reason instead of a broken connection.
 - The Console is found when YAG is started from another directory.
 - Weekly releases are no longer lost when GitHub has no free macOS runner.
 - Website navigation and search on GitHub Pages.

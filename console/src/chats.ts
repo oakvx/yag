@@ -82,6 +82,8 @@ export function useChats(key: string) {
   const [storageError, setStorageError] = useState('')
   const controllers = useRef(new Map<string, AbortController>())
   const written = useRef(new Map<string, Chat>())
+  const lastWrite = useRef(0)
+  const [, setWrites] = useState(0)
   const failed = (error: unknown) => setStorageError(`This browser could not save your chats: ${(error as Error)?.message || 'storage is unavailable'}`)
 
   useEffect(() => {
@@ -94,15 +96,18 @@ export function useChats(key: string) {
   }, [key])
   useEffect(() => {
     if (!saving || !key) return
+    const changed = chats.filter(chat => chat.messages.length && written.current.get(chat.id) !== chat)
+    if (!changed.length) return
+    // Save at once, because the tab can close at any time. While an answer arrives, once a second is enough.
     const timer = setTimeout(() => {
-      const changed = chats.filter(chat => chat.messages.length && written.current.get(chat.id) !== chat)
-      if (!changed.length) return
+      lastWrite.current = Date.now()
       store('readwrite', target => { changed.forEach(chat => target.put(chat)) }).then(() => {
-        changed.forEach(chat => written.current.set(chat.id, chat)); setStorageError('')
+        changed.forEach(chat => written.current.set(chat.id, chat)); setStorageError(''); setWrites(count => count + 1)
       }, failed)
-    }, 500)
+    }, running.length ? Math.max(0, lastWrite.current + 1000 - Date.now()) : 0)
     return () => clearTimeout(timer)
-  }, [chats, saving, key])
+  }, [chats, saving, key, running])
+  const unsaved = saving && chats.some(chat => chat.messages.length && written.current.get(chat.id) !== chat)
 
   const update = useCallback((id: string, change: (chat: Chat) => Chat) => setChats(current => current.map(chat => chat.id === id ? change(chat) : chat)), [])
   const setSavingChats = useCallback((on: boolean) => {
@@ -145,7 +150,7 @@ export function useChats(key: string) {
       setRunning(current => current.filter(id => id !== chat.id))
     }
   }, [key, add, update])
-  return { chats, saving, setSaving: setSavingChats, running, storageError, update, remove, add, stop, send }
+  return { chats, saving, unsaved, setSaving: setSavingChats, running, storageError, update, remove, add, stop, send }
 }
 export type Chats = ReturnType<typeof useChats>
 
