@@ -328,7 +328,7 @@ jobs:
         run: |
           set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
-          install_note='Linux Host: extract `yag-linux-x86_64.tar.gz` into a new directory and run `sh install.sh`. Changes are listed in CHANGELOG.md.'
+          install_note="Linux Host: extract yag-linux-x86_64.tar.gz into a new directory and run: sh install.sh. Changes are listed in CHANGELOG.md."
           release_flags=()
           if [[ "$version" == *-weekly.* ]]; then
             release_flags+=(--prerelease --latest=false)

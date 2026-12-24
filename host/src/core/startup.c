@@ -175,9 +175,6 @@ int startup_init(const char *path,const char *upstream) {
     static const struct { const char *name,*url; } local[]={
         {"Ollama","http://127.0.0.1:11434/v1"},{"LM Studio","http://127.0.0.1:1234/v1"},
         {"an OpenAI-compatible server","http://127.0.0.1:8000/v1"},{"llama.cpp","http://127.0.0.1:8080/v1"}};
-    if(!access(path,F_OK)) {
-        fprintf(stderr,"%s already exists and was left unchanged\n",path);return -1;
-    }
     if(!upstream) {
         /* Only fixed loopback addresses are tried; no network is scanned. */
         for(size_t i=0;i<sizeof local/sizeof *local && !upstream;i++) {
@@ -202,11 +199,15 @@ int startup_init(const char *path,const char *upstream) {
     char key[65];
     if(random_key(key)){fputs("Cannot generate a random key\n",stderr);return -1;}
     char state[PATH_MAX];
-    int fd=make_parents(path) || make_state(path,state)?-1:open(path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
-    FILE *file=fd<0?NULL:fdopen(fd,"w");
+    /* O_EXCL alone decides whether the file exists: a separate check could race. */
+    int fd=make_parents(path)?-1:open(path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    if(fd<0 && errno==EEXIST) {
+        fprintf(stderr,"%s already exists and was left unchanged\n",path);return -1;
+    }
+    FILE *file=fd<0 || make_state(path,state)?NULL:fdopen(fd,"w");
     if(!file) {
         fprintf(stderr,"Cannot create %s: %s\n",path,strerror(errno));
-        if(fd>=0)close(fd);
+        if(fd>=0){close(fd);unlink(path);}
         return -1;
     }
     int written=fprintf(file,
