@@ -6,6 +6,14 @@ on:
   workflow_run:
     workflows: ["Package and release YAG", "CI"]
     types: [completed]
+  # Weekly and candidate releases are started with GITHUB_TOKEN. GitHub sends no
+  # workflow_run event for those, so release.yml starts this workflow itself.
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run to supervise"
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -16,13 +24,14 @@ jobs:
     name: Rerun jobs that never started
     # Later attempts are supervised by the job started for the first one.
     if: >-
-      github.event.workflow_run.conclusion == 'failure' &&
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'failure' &&
       github.event.workflow_run.run_attempt == 1 &&
-      github.event.workflow_run.head_repository.full_name == github.repository
+      github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     concurrency:
-      group: yag-retry-${{ github.event.workflow_run.id }}
+      group: yag-retry-${{ inputs.run_id || github.event.workflow_run.id }}
     steps:
       # Always the default branch: never code from the run being retried.
       - uses: actions/checkout@v7
@@ -32,5 +41,5 @@ jobs:
       - name: Supervise the run
         env:
           GH_TOKEN: ${{ github.token }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
         run: python3 -u scripts/retry_lost_runners.py --repository "$GITHUB_REPOSITORY" --run-id "$RUN_ID"
