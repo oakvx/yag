@@ -1,5 +1,6 @@
 #include "yag.h"
 #include "yyjson.h"
+#include "startup.h"
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <sys/time.h>
@@ -503,7 +504,7 @@ static void handle(int fd,yag_config *c) {
             goto done;
         }
     }
-    if(!strcmp(uri,"/api/status") && !strcmp(method,"GET")) { char out[256]; pthread_mutex_lock(&c->lock); unsigned active=c->active; unsigned long total=c->total; pthread_mutex_unlock(&c->lock); snprintf(out,sizeof out,"{\"status\":\"ok\",\"uptime_seconds\":%ld,\"active_connections\":%u,\"total_connections\":%lu}",(long)(time(NULL)-c->started),active,total);reply(fd,200,"application/json",out); }
+    if(!strcmp(uri,"/api/status") && !strcmp(method,"GET")) { char out[320]; pthread_mutex_lock(&c->lock); unsigned active=c->active; unsigned long total=c->total; pthread_mutex_unlock(&c->lock); snprintf(out,sizeof out,"{\"status\":\"ok\",\"version\":\"" YAG_VERSION "\",\"uptime_seconds\":%ld,\"active_connections\":%u,\"total_connections\":%lu}",(long)(time(NULL)-c->started),active,total);reply(fd,200,"application/json",out); }
     else if(!strcmp(uri,"/api/metrics") && !strcmp(method,"GET")) metrics(fd,c);
     else if(!strcmp(uri,"/api/clients") && !strcmp(method,"GET")) clients_status(fd,c);
     else if(!strcmp(uri,"/api/scheduler") && !strcmp(method,"GET")) scheduler_status(fd,c);
@@ -655,7 +656,11 @@ int server_run(yag_config *c) {
      * is handled by another worker thread. */
     struct timeval accept_timeout={.tv_sec=1};
     setsockopt(sock,SOL_SOCKET,SO_RCVTIMEO,&accept_timeout,sizeof accept_timeout);
-    fprintf(stderr,"YAG listening on %s:%s\n",c->bind,c->port);
+    fprintf(stderr,"YAG " YAG_VERSION " listening on %s:%s\n",c->bind,c->port);
+    int any=!strcmp(c->bind,"0.0.0.0") || !strcmp(c->bind,"::"),v6=!any && strchr(c->bind,':');
+    if(startup_console_available(c))fprintf(stderr,"Console: http://%s%s%s:%s/\n",
+        v6?"[":"",any?"localhost":c->bind,v6?"]":"",c->port);
+    else fprintf(stderr,"Console: not found; set YAG_ASSETS to a built console/dist\n");
     int failure=0;
     for(;;){ if(stop_requested)break; int fd=accept(sock,NULL,NULL);
         if(fd<0){

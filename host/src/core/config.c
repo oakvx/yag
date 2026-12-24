@@ -314,7 +314,7 @@ int config_load(yag_config *c) {
     c->assets=env("YAG_ASSETS", "console/dist"); c->timeout=120; c->started=time(NULL);
     const char *t=env("YAG_TIMEOUT", "120"); char *end=NULL; c->timeout=strtol(t,&end,10);
     if (*end || c->timeout < 1 || c->timeout > 3600) { fprintf(stderr,"YAG_TIMEOUT must be 1..3600 seconds\n"); return -1; }
-    if (strlen(c->api_key)<16 || strpbrk(c->api_key,"\r\n") || strpbrk(c->upstream_key,"\r\n")) { fprintf(stderr,"YAG_API_KEY is required (at least 16 characters); keys must not contain newlines\n"); return -1; }
+    if (strlen(c->api_key)<16 || strpbrk(c->api_key,"\r\n") || strpbrk(c->upstream_key,"\r\n")) { fprintf(stderr,"YAG_API_KEY is required (at least 16 characters); keys must not contain newlines. Run 'yag init' to create a configuration.\n"); return -1; }
     if ((strncmp(c->upstream,"http://",7) && strncmp(c->upstream,"https://",8)) || strpbrk(c->upstream,"\r\n?#") || c->upstream[strlen(c->upstream)-1]=='/') { fprintf(stderr,"YAG_UPSTREAM_URL must be an HTTP(S) base URL without a trailing slash, query, or fragment\n"); return -1; }
     const char *extra=env("YAG_EXTRA_API_KEYS", "");
     if (*extra) {
@@ -408,7 +408,7 @@ int config_load(yag_config *c) {
         || cooldown_value<1 || cooldown_value>3600;
     if(invalid) {
         fprintf(stderr,"YAG_CIRCUIT_THRESHOLD must be 0..20; "
-            "YAG_CIRCUIT_COOLDOWN_SECONDS must be 1..3600\\n");
+            "YAG_CIRCUIT_COOLDOWN_SECONDS must be 1..3600\n");
         return -1;
     }
     c->circuit_threshold=(unsigned)threshold_value;
