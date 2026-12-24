@@ -1,8 +1,7 @@
+/** The logo in /brand, in one colour: a sealed envelope whose seam is a Y. */
 export function BrandSymbol({ className = "" }: { className?: string }) {
-  return <svg className={className} viewBox="0 0 32 32" fill="none" aria-hidden="true">
-    <path d="M4 5.5 16 12.5 28 5.5M4 5.5v9L16 22l12-7.5v-9M16 12.5V29" stroke="currentColor" strokeWidth="2.1" strokeLinejoin="round" />
-    <path d="m4 14.5 12 7.3 12-7.3" stroke="currentColor" strokeWidth="2.1" />
-    <path d="M16 2v5" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
+  return <svg className={className} viewBox="0 0 64 64" fill="currentColor" aria-hidden="true">
+    <path d="M11.78 13.1C10.65 12.15 10.71 11.28 11.95 10.49C13.76 9.54 15.82 9 18 9L46 9C48.18 9 50.24 9.54 52.05 10.49C53.29 11.28 53.35 12.15 52.22 13.1L35.06 27.51C33.02 29.22 30.98 29.22 28.94 27.51ZM5.51 18.39C6.04 17.02 6.86 16.8 7.98 17.74L26.64 33.42C28.21 34.74 29 36.42 29 38.48L29 52.8C29 54.27 28.27 55 26.8 55L17 55C10.37 55 5 49.63 5 43L5 22C5 20.75 5.18 19.54 5.51 18.39ZM58.49 18.39C57.96 17.02 57.14 16.8 56.02 17.74L37.36 33.42C35.79 34.74 35 36.42 35 38.48L35 52.8C35 54.27 35.73 55 37.2 55L47 55C53.63 55 59 49.63 59 43L59 22C59 20.75 58.82 19.54 58.49 18.39Z" />
   </svg>;
 }
 

@@ -29,9 +29,8 @@ merged into `main`.
 The Windows `.exe` is an NSIS per-user installer with YAG-branded
 welcome/header assets, Italian/English languages and a **YAG** Start
 Menu folder. Tauri produces Windows' native installation/uninstall
-wizard. The desktop application adds its separate three-step first-run
-Host discovery/authentication assistant. Neither component grants
-publisher trust or bypasses Windows SmartScreen.
+wizard. Its images come from [`brand/`](../../brand/README.md). It does not
+grant publisher trust or bypass Windows SmartScreen.
 
 Generated Vite `dist/` output and Playwright logs/screenshots are
 reproducible and deliberately absent from Git; CI builds the Pages

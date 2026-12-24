@@ -17,6 +17,9 @@ const pages = [['models', 'Models', Box], ['apps', 'Connect an app', Plug], ['ho
 const readRoute = () => { const [page = 'chat', detail = ''] = window.location.hash.replace(/^#\/?/, '').split('/'); return { page: page || 'chat', detail } }
 const open = (path: string) => { window.location.hash = '#/' + path }
 
+/** The logo in ../brand: a sealed envelope whose seam is a Y. */
+const Mark = () => <svg className="mark" viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" d="M5.51 18.39C6.04 17.02 6.86 16.8 7.98 17.74L26.64 33.42C28.21 34.74 29 36.42 29 38.48L29 52.8C29 54.27 28.27 55 26.8 55L17 55C10.37 55 5 49.63 5 43L5 22C5 20.75 5.18 19.54 5.51 18.39ZM58.49 18.39C57.96 17.02 57.14 16.8 56.02 17.74L37.36 33.42C35.79 34.74 35 36.42 35 38.48L35 52.8C35 54.27 35.73 55 37.2 55L47 55C53.63 55 59 49.63 59 43L59 22C59 20.75 58.82 19.54 58.49 18.39Z"/><path className="flap" d="M11.78 13.1C10.65 12.15 10.71 11.28 11.95 10.49C13.76 9.54 15.82 9 18 9L46 9C48.18 9 50.24 9.54 52.05 10.49C53.29 11.28 53.35 12.15 52.22 13.1L35.06 27.51C33.02 29.22 30.98 29.22 28.94 27.51Z"/></svg>
+
 function SignIn({ onKey }: { onKey: (key: string) => void }) {
   const [draft, setDraft] = useState(''), [problem, setProblem] = useState(''), [busy, setBusy] = useState(false)
   const submit = async (event: React.FormEvent) => {
@@ -29,7 +32,7 @@ function SignIn({ onKey }: { onKey: (key: string) => void }) {
       else onKey(draft.trim())
     } finally { setBusy(false) }
   }
-  return <main className="sign-in"><h1>YAG</h1><p className="lead">Your models, on your own computers.</p>
+  return <main className="sign-in"><h1><Mark/>YAG</h1><p className="lead">Your models, on your own computers.</p>
     <form onSubmit={event => void submit(event)}><label htmlFor="key">Key</label><input id="key" type="password" autoComplete="off" autoFocus required value={draft} onChange={event => setDraft(event.target.value)}/>
       {problem && <Notice bad>{problem}</Notice>}<button className="primary" disabled={busy}>Sign in</button></form>
     <details><summary>Where is my key?</summary><p>On the computer that runs YAG, open a terminal. If you used the installer:</p><Snippet text="grep ^YAG_API_KEY= ~/.config/yag/yag.env"/><p>With Docker or a service, it is the value of <code>YAG_API_KEY</code>. On another computer, use the key that the administrator gave you.</p></details>
@@ -78,7 +81,7 @@ function App() {
   if (!key) return <SignIn onKey={value => { sessionStorage.setItem('yag_key', value); setKey(value) }}/>
   const listed = [...chats.chats].filter(item => item.messages.length).sort((a, b) => b.updated - a.updated)
   return <div className="shell">
-    <aside className={menu ? 'open' : ''}><div className="brand"><b>YAG</b><button onClick={() => start()}><SquarePen size={16}/> New chat</button></div>
+    <aside className={menu ? 'open' : ''}><div className="brand"><b><Mark/>YAG</b><button onClick={() => start()}><SquarePen size={16}/> New chat</button></div>
       <nav aria-label="Pages"><a href={`#/chat${listed.some(item => item.id === chat.id) ? '/' + chat.id : ''}`} aria-current={route.page === 'chat' ? 'page' : undefined}><MessageSquare size={17}/> Chat</a>
         {pages.filter(([id]) => admin || id !== 'host').map(([id, name, Icon]) => <a key={id} href={`#/${id}`} aria-current={route.page === id ? 'page' : undefined}><Icon size={17}/> {name}</a>)}</nav>
       <div className="history">{listed.length > 0 && <><h2>Chats</h2><ul>{listed.map(item => <li key={item.id} className={route.page === 'chat' && item.id === chat.id ? 'current' : ''}><a href={`#/chat/${item.id}`}>{item.title}{chats.running.includes(item.id) && <span className="hidden"> (answering)</span>}</a><button className="icon" title="Delete chat" aria-label={`Delete ${item.title}`} onClick={() => void removeChat(item)}><Trash2 size={15}/></button></li>)}</ul></>}
