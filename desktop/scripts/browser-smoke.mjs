@@ -14,6 +14,7 @@ const HOST = 'my-server.lan', KEY = 'a-long-enough-key'
 
 /* Runs in the page, in place of the native bridge. */
 function bridge() {
+  Object.defineProperty(navigator, 'language', { value: 'en-US' })
   const model = (id, here, https, dedicated = false) => ({ id, yag_loopback_only: here, yag_remote_https: https, yag_dedicated: dedicated })
   const calls = window.calls = []
   let cancel
@@ -29,7 +30,7 @@ function bridge() {
         return new Promise((_, reject) => { cancel = () => reject('Generation stopped') })
       }
       if (messages.at(-1).content === 'fail') throw 'HTTP 503: Inference backend unavailable or saturated'
-      send('thinking')
+      send('thinking', { text: 'A table is clearer.' })
       send('delta', { text: '| Command | Use |\n| --- | --- |\n| ls | list |\n\n<img src=x onerror=alert(1)>' })
       send('usage', { prompt_tokens: 9, completion_tokens: 12 })
     },
@@ -79,6 +80,34 @@ await browserCheck({
   check((await chats())[0].model === 'home-model', 'The chat must use a model that stays with the Host')
   check(await evaluate("!document.querySelector('.answer img')"), 'An answer must not become HTML')
 
+  await click('How it got there'); await see('A table is clearer.', '.answer .reasoning')
+
+  // Files travel inside the message, and pictures are drawn again.
+  await evaluate(`(async () => {
+    const canvas = Object.assign(document.createElement('canvas'), { width: 3000, height: 1500 })
+    canvas.getContext('2d').fillRect(0, 0, 3000, 1500)
+    const picture = await new Promise(done => canvas.toBlob(done, 'image/png')), chosen = new DataTransfer(), dropped = new DataTransfer()
+    chosen.items.add(new File([picture], 'photo.png', { type: 'image/png' }))
+    dropped.items.add(new File(['first line'], 'notes.txt', { type: 'text/plain' }))
+    chosen.items.add(new File([new Uint8Array([0, 1, 2])], 'program.bin'))
+    document.querySelector('#attachInput').files = chosen.files
+    document.querySelector('#attachInput').dispatchEvent(new Event('change'))
+    document.querySelector('#messages').dispatchEvent(new DragEvent('drop', { dataTransfer: dropped, bubbles: true, cancelable: true }))
+  })()`)
+  await see('photo.png', '#attached'); await see('notes.txt', '#attached'); await see('program.bin is not a text file or a picture.', '#problem')
+  await say('Look at these'); await see('notes.txt', '.user .chips')
+  await retry(async () => (await chats()).length === 2, 'the files to be sent', 3000)
+  const [words, picture] = (await chats())[1].messages.at(-1).content
+  check(words.text.includes('File: notes.txt\n```\nfirst line\n```'), 'The text file did not travel in the message')
+  check(await evaluate(`(async () => { const image = new Image(); image.src = ${JSON.stringify(picture.image_url.url)}; await image.decode(); return image.width === 1568 && image.height === 784 })()`), 'The picture was not made smaller')
+
+  // Changing an earlier message replaces what follows it.
+  await click('Edit', '.user:first-child')
+  await see('What follows it will be replaced', '#editing')
+  await say('Compare two commands again'); await see('list', '.answer table')
+  await retry(async () => (await chats()).length === 3, 'the changed message to be sent', 3000)
+  check((await chats())[2].messages.length === 1, 'The replaced messages were sent')
+
   // Nothing is saved until you ask, and the key never is.
   check(!/Compare two commands/.test(await stored()), 'A chat was saved without asking')
   await click('Save them here'); await see('Chats are saved on this computer.', '#keepLine')
@@ -113,6 +142,13 @@ await browserCheck({
   // Preferences
   await click('Preferences', 'aside'); await see('YAG Desktop 0.1.0', '#version')
   await see(HOST, '#contacts'); await see('Your local network', '#contacts')
+  await evaluate("document.querySelector('[name=language][value=it]').click()"); await see('Che cosa ha contattato questa app', '#privacy')
+  await see('La tua rete locale', '#contacts')
+  check(await evaluate("document.querySelector('#newChat').title === 'Nuova chat (Ctrl+N)'"), 'A label was not translated')
+  await evaluate("document.querySelector('[name=theme][value=dark]').click()")
+  check(await evaluate("getComputedStyle(document.body).backgroundColor === 'rgb(29, 34, 38)'"), 'The dark colours were not used')
+  check(await evaluate("JSON.parse(localStorage['yag.desktop.settings.v1']).theme === 'dark'"), 'The look was not remembered')
+  await evaluate("document.querySelector('[name=language][value=en]').click()"); await see('What this app has contacted', '#privacy')
   check(await evaluate("!calls.some(call => call.command === 'check_updates')"), 'GitHub was contacted without asking')
   await click('Open local address'); await see('http://127.0.0.1:49152/v1', '#relayDetails')
   await click('Check now'); await see('v0.2.0 is available', '#updateNotice'); await see('github.com', '#contacts')

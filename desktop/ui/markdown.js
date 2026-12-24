@@ -3,6 +3,8 @@
 // Safe Markdown subset: create DOM nodes from text; never assign model output
 // to innerHTML. Supports fenced code, headings, lists, inline code and emphasis.
 ;(function () {
+  const t = text => window.YagStrings?.t(text) ?? text
+
   function inline(target, input) {
     const pattern = /(\*\*([^*\n]+)\*\*|`([^`\n]+)`|\*([^*\n]+)\*|\[([^\]\n]+)\]\((https:\/\/[^)\s]+)\))/g
     let last = 0
@@ -62,12 +64,12 @@
         label.textContent = fence[1]
         const copy = document.createElement('button')
         copy.type = 'button'
-        copy.textContent = 'Copy'
+        copy.textContent = t('Copy')
         copy.className = 'code-copy'
         copy.addEventListener('click', () => {
           navigator.clipboard.writeText(code.join('\n')).then(
-            () => { copy.textContent = 'Copied' },
-            () => { copy.textContent = 'Not allowed' }
+            () => { copy.textContent = t('Copied') },
+            () => { copy.textContent = t('Not allowed') }
           )
         })
         header.append(label, copy)

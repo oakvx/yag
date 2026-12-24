@@ -63,7 +63,7 @@ export async function browserCheck({ name, serve, before, ignore = /$^/ }, steps
 
     chrome = spawn(executable, [
       '--headless=new', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
-      '--no-first-run', '--no-default-browser-check',
+      '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
       '--remote-debugging-port=0', '--user-data-dir=' + userData, 'about:blank'
     ], { stdio: 'ignore' })
     const port = await retry(() => Number(readFileSync(join(userData, 'DevToolsActivePort'), 'utf8').split('\n')[0]), 'Chromium DevTools endpoint')

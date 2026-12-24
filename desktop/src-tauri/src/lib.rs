@@ -11,8 +11,10 @@ use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use url::Url;
 
-/// Bytes in one message. Long enough for a full answer sent back as context.
-const MESSAGE_LIMIT: usize = 131_072;
+/// Bytes of text in one message, attached files included, and of one picture.
+/// The Host has its own limit for the whole request.
+const TEXT_LIMIT: usize = 3 * 1024 * 1024;
+const PICTURE_LIMIT: usize = 4 * 1024 * 1024;
 
 #[derive(Default)]
 struct AppState {
@@ -39,7 +41,40 @@ struct ModelList {
 #[derive(Serialize, Deserialize)]
 struct ChatMessage {
     role: String,
-    content: String,
+    content: Content,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum Content {
+    Text(String),
+    Parts(Vec<Part>),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum Part {
+    Text { text: String },
+    ImageUrl { image_url: ImageUrl },
+}
+
+#[derive(Serialize, Deserialize)]
+struct ImageUrl {
+    url: String,
+}
+
+impl Content {
+    fn valid(&self) -> bool {
+        match self {
+            Content::Text(text) => !text.is_empty() && text.len() <= TEXT_LIMIT,
+            Content::Parts(parts) => !parts.is_empty() && parts.len() <= 11 && parts.iter().all(|part| match part {
+                Part::Text { text } => !text.is_empty() && text.len() <= TEXT_LIMIT,
+                // Only the picture itself: an address would make a server fetch it.
+                Part::ImageUrl { image_url: ImageUrl { url } } =>
+                    url.starts_with("data:image/jpeg;base64,") && url.len() <= PICTURE_LIMIT,
+            }),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -54,8 +89,8 @@ impl ChatEvent {
     fn delta(text: String) -> Self {
         Self { kind: "delta", text: Some(text), prompt_tokens: None, completion_tokens: None }
     }
-    fn thinking() -> Self {
-        Self { kind: "thinking", text: None, prompt_tokens: None, completion_tokens: None }
+    fn thinking(text: String) -> Self {
+        Self { kind: "thinking", text: Some(text), prompt_tokens: None, completion_tokens: None }
     }
     fn usage(prompt: u64, completion: u64) -> Self {
         Self {
@@ -149,12 +184,18 @@ struct ChatPayload<'a> {
     stream: bool,
     temperature: f32,
     max_tokens: u32,
+    stream_options: StreamOptions,
+}
+
+#[derive(Serialize)]
+struct StreamOptions {
+    include_usage: bool,
 }
 
 #[derive(Debug, PartialEq)]
 enum Chunk {
     Delta(String),
-    Thinking,
+    Thinking(String),
     Usage(u64, u64),
     Done,
     Ignore,
@@ -175,12 +216,12 @@ fn parse_payload(data: &str) -> Result<Vec<Chunk>, String> {
             chunks.push(Chunk::Delta(content.to_string()));
         }
     }
-    // Local servers name the field differently. Only progress is shown, not the text.
-    if chunks.is_empty() && ["reasoning", "reasoning_content"].iter().any(|name| {
+    // Local servers name the field differently.
+    if let Some(text) = ["reasoning", "reasoning_content"].iter().find_map(|name| {
         value.pointer(&format!("/choices/0/delta/{name}"))
-            .and_then(|v| v.as_str()).is_some_and(|text| !text.is_empty())
+            .and_then(|v| v.as_str()).filter(|text| !text.is_empty())
     }) {
-        chunks.push(Chunk::Thinking);
+        chunks.insert(0, Chunk::Thinking(text.to_string()));
     }
     if let Some(usage) = value.get("usage") {
         if let (Some(prompt), Some(completion)) = (
@@ -206,7 +247,7 @@ fn dispatch_sse(data: &mut String, on_event: &Channel<ChatEvent>) -> Result<bool
     for event in events {
         let result = match event {
             Chunk::Delta(text) => on_event.send(ChatEvent::delta(text)),
-            Chunk::Thinking => on_event.send(ChatEvent::thinking()),
+            Chunk::Thinking(text) => on_event.send(ChatEvent::thinking(text)),
             Chunk::Usage(prompt, completion) => on_event.send(ChatEvent::usage(prompt, completion)),
             Chunk::Done => return Ok(true),
             Chunk::Ignore => continue,
@@ -236,7 +277,7 @@ async fn run_chat(
     if messages.is_empty() || messages.len() > 80
         || messages.iter().any(|m| {
             !matches!(m.role.as_str(), "system" | "user" | "assistant")
-                || m.content.is_empty() || m.content.len() > MESSAGE_LIMIT
+                || !m.content.valid()
         })
     {
         return Err("Conversation exceeds the supported message limits".into());
@@ -245,7 +286,10 @@ async fn run_chat(
         || !(64..=8192).contains(&max_tokens) {
         return Err("Invalid inference settings".into());
     }
-    let payload = ChatPayload { model, messages, stream: true, temperature, max_tokens };
+    let payload = ChatPayload {
+        model, messages, stream: true, temperature, max_tokens,
+        stream_options: StreamOptions { include_usage: true },
+    };
     let response = client()?
         .post(format!("{origin}/v1/chat/completions"))
         .bearer_auth(api_key)
@@ -455,7 +499,7 @@ mod tests {
         for field in ["reasoning", "reasoning_content"] {
             assert_eq!(
                 parse_payload(&format!(r#"{{"choices":[{{"delta":{{"content":"","{field}":"Hmm"}}}}]}}"#)).unwrap(),
-                vec![Chunk::Thinking]
+                vec![Chunk::Thinking("Hmm".into())]
             );
         }
         assert_eq!(
@@ -467,5 +511,19 @@ mod tests {
             vec![Chunk::Usage(3, 9)]
         );
         assert!(parse_payload("not json").is_err());
+    }
+
+    #[test]
+    fn accepts_text_and_pictures_but_never_a_picture_address() {
+        let content = |json: &str| serde_json::from_str::<Content>(json).unwrap();
+        assert!(content(r#""Hello""#).valid());
+        assert!(!content(r#""""#).valid());
+        let picture = content(r#"[{"type":"text","text":"What is this?"},{"type":"image_url","image_url":{"url":"data:image/jpeg;base64,AAAA"}}]"#);
+        assert!(picture.valid());
+        assert_eq!(serde_json::to_value(&picture).unwrap()[1]["image_url"]["url"], "data:image/jpeg;base64,AAAA");
+        for url in ["https://example.com/a.jpg", "file:///etc/passwd", "data:text/html,x"] {
+            assert!(!content(&format!(r#"[{{"type":"image_url","image_url":{{"url":"{url}"}}}}]"#)).valid());
+        }
+        assert!(serde_json::from_str::<Content>(r#"[{"type":"other"}]"#).is_err());
     }
 }

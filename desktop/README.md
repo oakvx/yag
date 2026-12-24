@@ -6,7 +6,12 @@ It runs no model itself and needs nothing else on this computer.
 ![YAG Desktop: a conversation with a model that stays on the same computer](../docs/assets/desktop.png)
 
 The line at the top is the path of your message: you, your YAG, the model. Green means that it
-stays with your YAG, orange that it leaves your network or that YAG cannot tell.
+stays with your YAG, orange that it leaves your network or that YAG cannot tell. A new chat takes
+the same colour, and so does every message you send:
+
+![A new chat: an open envelope over the words "What you write stays on this computer"](../docs/assets/desktop-new-chat.png)
+
+The app is in English and Italian and follows the language of your system.
 
 ## What it does, and does not do, on its own
 
@@ -15,11 +20,13 @@ stays with your YAG, orange that it leaves your network or that YAG cannot tell.
 - **Forgets the key when you close it.** The key is only in memory, never in a file or a log. Only
   the address of your YAG is remembered.
 - **Saves no chat unless you turn it on.** Saved chats stay on this computer, up to 40, **without
-  encryption**. Turning the setting off, or **Delete all chats**, also erases the files that held
+  encryption**. They include the text of attached files, but only the names of pictures. Turning the setting off, or **Delete all chats**, also erases the files that held
   them. Deleting a single chat can leave traces in those files until the space is used again.
 - **Asks before anything leaves your network.** A model on the internet, or one whose place YAG
   cannot tell, gets your first message only after a yes. The yes lasts until you disconnect. Moving
   to such a model starts a new chat, so earlier messages do not follow.
+- **Cleans pictures before sending them.** The app draws each picture again as a smaller JPEG, without
+  the place, date and camera that a photo can carry.
 - **Never skips the certificate check.** Plain `http://` works only for this computer.
 
 The fonts and icons are part of the app, so it also works without internet.
@@ -53,13 +60,17 @@ It publishes the address and the name, not keys or models.
 | Choose a model | Press its name at the top, or `Ctrl+K` (`Cmd+K` on macOS), type and press Enter |
 | Keep a model at the top of the list | Press its star, up to 20 for each YAG |
 | Start a chat | `Ctrl+N` |
+| Attach text files or pictures | Press the paper clip, drop them on the window or paste them. Up to 10, 256 KiB for each text file. Pictures need a model that can see them |
+| Change an earlier message | Point at it and press the pencil. What follows it is replaced |
+| Read how the model reasoned | Press **How it got there** above the answer |
 | Open Preferences | `Ctrl+,` |
 | New line in a message | `Shift+Enter` |
-| Stop an answer | Press the square. What already arrived stays |
+| Stop an answer | Press the square or `Esc`. What already arrived stays |
 | Copy the whole chat as Markdown | Press the icon at the top right |
 
-Preferences also has instructions for every chat, creativity (the temperature) and the longest
-answer. They last until you close the app, and not every model follows them.
+Preferences also has instructions for every chat, creativity (the temperature), the longest answer,
+light or dark colours, the language and the size of the text. They are remembered on this computer.
+Not every model follows the first three.
 
 ## Use these models in other apps
 
@@ -126,3 +137,6 @@ The page in `ui/` is plain HTML, CSS and JavaScript with no network, file or she
 security policy allows only its own files. The Rust side makes every request, uses only
 `GET /v1/models` and `POST /v1/chat/completions`, keeps the certificate check on and does not follow
 redirects. Answers become page elements one by one, never HTML.
+
+The page is written in English. `ui/strings.js` has the translations, and `npm run check` fails if a
+sentence has none.

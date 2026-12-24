@@ -23,15 +23,23 @@ Colour has one job: it says **where a message goes**. Everything else is neutral
 | Meaning | Light | Dark |
 |---|---|---|
 | Stays with your YAG | `#0f7048` | `#4fcf94` |
+| The same, as a background | `#e4f2ea` | `#1f332a` |
 | Your network (Console) | `#1f5fc0` | `#82b1ff` |
 | Leaves, or may leave, your network | `#b04a00` | `#ffa45c` |
+| The same, as a background | `#fdeedf` | `#3b2a1d` |
 | Error or deletion | `#b3202c` | `#ff8d92` |
 | Text | `#14181c` | `#eef2f4` |
-| Secondary text | `#55606a` | `#a6b2bb` |
+| Secondary text | `#55606a` | `#a9b5be` |
 | Page | `#ffffff` | `#1d2226` |
 | Side | `#eef1f3` | `#161a1d` |
 
 Never use colour alone: a globe, a question mark or words say the same thing.
+
+## The open envelope
+
+Desktop opens the envelope and puts a letter in it: on the page to connect, and in a new chat, where
+the letter fills up while you write. The flap moves while you wait for an answer. Use it large, at
+least 100 px wide, for a moment like these. It never replaces the logo.
 
 ## Type
 

@@ -7,13 +7,19 @@
 - **A logo:** a sealed envelope whose seam is a Y, for the apps, the installer and the website. The
   files and the rules are in [`brand/`](brand/README.md).
 - **Desktop lists every address it has contacted** since you opened it, and why.
-- Desktop shows tables, quotes and all levels of headings, follows the light or dark setting of the
-  system, and lets you copy or repeat an answer.
+- **Desktop accepts text files and pictures**, from the paper clip, dropped or pasted. Pictures are made
+  smaller and lose the place and the camera that a photo can carry.
+- Desktop shows how a model reasoned and how fast it answered, lets you change an earlier message, and
+  copy or repeat an answer. It also shows tables, quotes and all levels of headings.
+- **Desktop in Italian**, chosen from the language of the system or in Preferences, with light or dark
+  colours and three sizes of text.
 
 ### Changed
 
 - **New Desktop interface.** The line at the top is the path of your message: you, your YAG, the
-  model. One page to connect replaces the three-step assistant, and Preferences is a page too.
+  model. A new chat and every message you send take the colour of the place they go to. One page to
+  connect replaces the three-step assistant, and Preferences is a page too.
+- Desktop remembers the instructions, the creativity and the longest answer that you set.
 - Moving to a model that may leave your network starts a new chat, so earlier messages do not follow.
 
 ### Fixed
