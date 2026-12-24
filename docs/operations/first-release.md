@@ -18,11 +18,11 @@ GitHub-hosted build proves compilation and mock integration, not real inference.
   until OS-specific publisher identities and notarization exist.
 - A manually triggered real-model qualification workflow on trusted Colibri.
 
-An optional **native POSIX-only** encrypted-at-rest provider alias vault is
-available via [`provider_vault.py`](native-byok-vault.md); the LAN Docker
-Compose live provider environment is **not** encrypted at rest by that tool.
+A POSIX native launcher and opt-in Linux Docker LAN image can load pool
+aliases from the [age-encrypted vault](native-byok-vault.md). Physical
+deployment, key custody and recovery still require operator acceptance.
 
-There is **no** complete containerized encrypted-at-rest live BYOK vault, guaranteed financial
+There is no guaranteed financial
 spend limit, independently audited public admin API or full automatic model
 capability discovery. Cloud inference sends content to the selected third party.
 Dedicated model IDs require explicitly scoped workstation access.
@@ -145,6 +145,44 @@ the separately configured OpenAI-compatible endpoint uses exactly those
 weights. The operator must validate the endpoint/runtime pairing and the
 full model revision separately. Record the Ollama version, model digest and
 hardware in private deployment notes.
+
+## Local measured capability lookup
+
+Keep reviewed reports from authenticated Colibri runs in an operator-controlled
+directory. Name each report `<gateway_commit>-<model_id_sha256>-<ollama_manifest_sha256>.json`
+using lowercase hex from the reviewed artifact. Query a report with:
+
+```sh
+python3 scripts/model_capability_lookup.py --directory ./reviewed-reports \
+  --model "$MODEL_ID" --commit "$GATEWAY_COMMIT" --manifest "$OLLAMA_MANIFEST_SHA256"
+```
+
+The lookup revalidates freshness, GPU evidence and all three protocols on each
+read, then compares both model fingerprints with the report contents. A match
+reports streaming and tool replay for the tested runtime. Missing, mismatched
+or expired evidence exits unsuccessfully. The operator must verify artifact
+provenance and the runtime/endpoint pairing before adding a report. The Host
+continues to expose operator-declared capability hints separately.
+
+### Display reviewed runs in the Host and Console
+
+Generate the Host record from a reviewed report with the same lookup arguments
+and `--host-record`. For one or more records, combine their JSON objects into an
+array and set `YAG_REVIEWED_MODEL_RUNS` before starting the Host. For example:
+
+```sh
+python3 scripts/model_capability_lookup.py --directory ./reviewed-reports \
+  --model "$MODEL_ID" --commit "$GATEWAY_COMMIT" --manifest "$OLLAMA_MANIFEST_SHA256" \
+  --host-record > reviewed-model.json &&
+  YAG_REVIEWED_MODEL_RUNS="$(jq -sc . reviewed-model.json)" ./build/yag
+```
+
+The Host accepts up to 32 records. The authenticated capability endpoint
+includes them under `reviewed_runs`; Models in the Console displays the tested
+commit, manifest and UTC date. The Host trusts the administrator's import.
+Reports describe historical runs, and do not establish which binary or model
+is serving a request now. Runs older than 30 days are omitted on each read.
+Inference enforcement continues to use the declared capability policy.
 
 ## Stable release protection
 

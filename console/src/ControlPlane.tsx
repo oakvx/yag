@@ -15,7 +15,7 @@ type ResourceMetrics = {
   gpu: {available: boolean;scope?: string;devices?: {id:string;utilization_percent?:number;vram_used_bytes?:number;vram_total_bytes?:number;temperature_c?:number}[]}
 }
 type Scheduler = {max_inference:number;effective_max_inference?:number;admission_mode?:'adaptive'|'static';gpu_sensor_available?:boolean;gpu_request_vram_mb?:number;gpu_margin_percent?:number;max_per_key:number;queue_wait_ms:number;active:number;waiting:number}
-type Pool = {resource_queue_wait_ms:number;resource_waiting:number;resource_rejections:number;vram_source:string;data:{index:number;role:string;active_requests:number;attempts:number;successes:number;failures:number;cooldown_seconds:number;declared_models?:string[];model_allowlist_enabled?:boolean;max_inflight:number;max_requests_per_run:number;requests_reserved:number;vram_budget_mb:number;vram_reservation_mb:number;vram_reserved_mb:number;capacity_skips:number}[]}
+type Pool = {dedicated_request_limit?:number;dedicated_requests_used?:number|null;resource_queue_wait_ms:number;resource_waiting:number;resource_rejections:number;vram_source:string;data:{index:number;role:string;active_requests:number;attempts:number;successes:number;failures:number;cooldown_seconds:number;declared_models?:string[];model_allowlist_enabled?:boolean;max_inflight:number;max_requests_per_run:number;requests_reserved:number;vram_budget_mb:number;vram_reservation_mb:number;vram_reserved_mb:number;capacity_skips:number}[]}
 type ClientCreated = {id:number;api_key:string;enabled:boolean}
 const CLIENT_SCOPES = [
   {value:'inference+models',label:'Local/default inference + models'},
@@ -66,7 +66,7 @@ export default function ControlPlane({apiKey,onUseModel}:{apiKey:string;onUseMod
   const [resources,setResources]=useState<ResourceMetrics|null>(null)
   const [scheduler,setScheduler]=useState<Scheduler|null>(null)
   const [pool,setPool]=useState<Pool['data']>([])
-  const [poolCapacity,setPoolCapacity]=useState({waiting:0,rejected:0,waitMs:0})
+  const [poolCapacity,setPoolCapacity]=useState<Pool|null>(null)
   const [providers,setProviders]=useState<ProviderConfig[]>([])
   const [providerEditable,setProviderEditable]=useState(false)
   const [providerChecks,setProviderChecks]=useState<Record<number,ProviderProbe>>({})
@@ -110,7 +110,7 @@ export default function ControlPlane({apiKey,onUseModel}:{apiKey:string;onUseMod
     }catch(e){setErrors(prev=>({...prev,clients:(e as Error).message}))}
   },[apiKey])
   const loadInfra=useCallback(async()=>{
-    if(!apiKey){setResources(null);setScheduler(null);setPool([]);return}
+    if(!apiKey){setResources(null);setScheduler(null);setPool([]);setPoolCapacity(null);return}
     try{
       const [hardware,queue,backends]=await Promise.all([
         controlRequest<ResourceMetrics>(apiKey,'/api/system/resources'),
@@ -118,11 +118,9 @@ export default function ControlPlane({apiKey,onUseModel}:{apiKey:string;onUseMod
         controlRequest<Pool>(apiKey,'/api/providers/pool'),
       ])
       setResources(hardware);setScheduler(queue);setPool(backends.data || [])
-      setPoolCapacity({waiting:backends.resource_waiting||0,
-                       rejected:backends.resource_rejections||0,
-                       waitMs:backends.resource_queue_wait_ms||0})
+      setPoolCapacity(backends)
       setErrors(prev=>({...prev,infra:''}))
-    }catch(e){setErrors(prev=>({...prev,infra:(e as Error).message}))}
+    }catch(e){setPoolCapacity(null);setErrors(prev=>({...prev,infra:(e as Error).message}))}
   },[apiKey])
   const loadProviders=useCallback(async()=>{
     if(!apiKey){setProviders([]);setProviderEditable(false);return}
@@ -565,10 +563,13 @@ export default function ControlPlane({apiKey,onUseModel}:{apiKey:string;onUseMod
           Secrets remain in server-side environment variables and are never included in API responses.
           Private LAN connections and endpoint validation remain required.
         </div>
-        <div className="control-footnote">
-          Resource pool waiting: {poolCapacity.waiting} · Rejected after capacity limits:
-          {' '}{poolCapacity.rejected} · Maximum admission wait: {poolCapacity.waitMs} ms
-        </div>
+        {poolCapacity && <div className="control-footnote">
+          Resource pool waiting: {poolCapacity.resource_waiting} · Rejected after capacity limits:
+          {' '}{poolCapacity.resource_rejections} · Maximum admission wait: {poolCapacity.resource_queue_wait_ms} ms
+          {poolCapacity.dedicated_request_limit !== undefined && <div>
+            Dedicated requests reserved: {poolCapacity.dedicated_requests_used ?? 'unavailable'} / {poolCapacity.dedicated_request_limit}
+          </div>}
+        </div>}
         <div className="provider-table-wrap"><table className="provider-table">
           <thead><tr><th>BACKEND</th><th>ACTIVE / LIMIT</th><th>REQUESTS / RUN CEILING</th><th>VRAM RESERVED / BUDGET</th>
             <th>CAPACITY SKIPS</th><th>SUCCESS</th><th>FAILURES</th><th>COOLDOWN</th></tr></thead>

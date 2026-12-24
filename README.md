@@ -64,6 +64,8 @@ opt-in self-hosted Colibri runner can qualify real inference models.
 See [automation and runner setup](docs/operations/github-actions.md) and
 [release packages](docs/deployment/releases.md).
 
+The native POSIX Host and optional Linux LAN vault image can load provider pool keys from an [age-encrypted vault](docs/operations/native-byok-vault.md). The Console Models page also displays fresh, operator-imported Colibri reports for exact revisions.
+
 ## YAG Desktop (optional)
 
 Need a client rather than an SDK? [YAG Desktop](desktop/README.md) provides a native
@@ -140,7 +142,7 @@ flowchart LR
 - Complete Codex compatibility across real models and built-in server tools. The pinned mock-only Codex text and shell cycle passed; hosted `web_search` and other unsupported tool types are not provided by YAG.
 - Full Claude Code compatibility with real models. A real Claude Code CLI now passes a text turn and local Read-tool cycle against a mock backend; multimodal inputs, native thinking, native token counting, prompt caching and server-side tools are still unsupported.
 - Automatic capability verification and predictive provider routing. `/v1/models` combines the default upstream with static route IDs; an opt-in circuit breaker now suppresses calls to failing routed providers, and only definitively failed connection setup may be retried. Operator-declared capability hints and passive provider health counters are not live model verification.
-- Native TLS, CORS configuration, **complete** security auditing, persistent request history, a security-audited identity system, encrypted-at-rest *live* credential store and unauthenticated connection-level abuse protection. An optional local JSONL trail records **administrative response status only**, without identities, secrets or request bodies. The LAN profile uses a **separate** Caddy TLS proxy; runtime-managed clients can be revoked without restart, but static bootstrap credentials still live in the private environment file. No independent security audit has been completed.
+- Native TLS, CORS configuration, **complete** security auditing, persistent request history, a security-audited identity system, encryption of all deployment credentials and unauthenticated connection-level abuse protection. An optional local JSONL trail records **administrative response status only**, without identities, secrets or request bodies. The LAN profile uses a **separate** Caddy TLS proxy; runtime-managed clients can be revoked without restart, but static bootstrap credentials still live in the private environment file. No independent security audit has been completed.
 - Complete cross-platform GPU telemetry and automatic cross-server capability matching. Linux DRM/sysfs can supply GPU utilization, VRAM and temperature when present, while NVIDIA-specific and other inaccessible sensors still need an exporter. Managed replica pools support explicit model allowlists and on-demand inventory probes, but YAG does not automatically verify model semantics.
 - Model inference. Tool execution. Not YAG's job.
 

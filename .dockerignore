@@ -19,3 +19,6 @@
 **/dist/
 **/build/
 .git/
+!scripts/
+scripts/*
+!scripts/provider_vault.py

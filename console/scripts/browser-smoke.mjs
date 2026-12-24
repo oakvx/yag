@@ -132,6 +132,8 @@ async function main() {
   await expectPage('Models', 'Models')
   if (!await evaluate("document.body.textContent.includes('Model registry')"))
     throw new Error('Model registry panel missing')
+  if (!await evaluate("document.body.textContent.includes('Connect to the gateway to view reviewed runs.')"))
+    throw new Error('Offline model report state missing')
   await expectPage('Control', 'Central AI server')
   if (!await evaluate("document.body.textContent.includes('LAN client keys')"))
     throw new Error('Local client management panel missing')

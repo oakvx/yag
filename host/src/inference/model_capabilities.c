@@ -2,8 +2,7 @@
 #include "yyjson.h"
 #include <stdlib.h>
 
-/* Deliberately no inferred capabilities: all records are operator assertions.
- * It is not model probing or a guarantee of backend API support. */
+/* Declaration bit positions match the capability policy configuration. */
 static const char *const features[]={
     "streaming","function_tools","json_schema","reasoning","vision","audio",NULL
 };
@@ -30,6 +29,20 @@ void model_capabilities_handle(int fd,const yag_config *cfg) {
         for(unsigned j=0;features[j];j++)if(cap->feature_mask & (1u<<j))
             yyjson_mut_arr_add_str(doc,list,features[j]);
         yyjson_mut_arr_add_val(array,row);
+    }
+    yyjson_mut_val *runs = yyjson_mut_obj_add_arr(doc, root, "reviewed_runs");
+    time_t now = time(NULL);
+    for (size_t i = 0; now > 0 && i < cfg->reviewed_run_count; i++) {
+        const yag_reviewed_run *run = &cfg->reviewed_runs[i];
+        unsigned long long current = (unsigned long long)now;
+        if (run->measured_at > current + 300 ||
+            (run->measured_at < current && current - run->measured_at > 30ULL * 86400)) continue;
+        yyjson_mut_val *row = yyjson_mut_obj(doc);
+        yyjson_mut_obj_add_str(doc, row, "model", run->model);
+        yyjson_mut_obj_add_str(doc, row, "gateway_commit", run->commit);
+        yyjson_mut_obj_add_str(doc, row, "ollama_manifest_sha256", run->manifest);
+        yyjson_mut_obj_add_uint(doc, row, "measured_at_unix", run->measured_at);
+        yyjson_mut_arr_add_val(runs, row);
     }
     yyjson_mut_doc_set_root(doc,root);
     char *json=yyjson_mut_write(doc,0,NULL);

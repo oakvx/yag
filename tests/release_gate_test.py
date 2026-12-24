@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Security regression checks for reviewed real-model evidence (offline)."""
-import copy
+import hashlib
 import datetime
 import json
 from pathlib import Path
@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from release_gate import evaluate
+from model_capability_lookup import lookup
 
 SHA = 'a' * 40
 
@@ -55,10 +56,27 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertEqual(result['model_id_sha256'],'b'*64)
         self.assertEqual(result['ollama_manifest_sha256'],'c'*64)
 
+    def test_exact_model_capability_lookup(self):
+        model = 'local:model'
+        fingerprint = hashlib.sha256(model.encode()).hexdigest()
+        manifest = 'c' * 64
+        path = self.path.parent / f'{SHA}-{fingerprint}-{manifest}.json'
+        data = dict(valid_report(), model_id_sha256=fingerprint)
+        path.write_text(json.dumps(data), encoding='utf-8')
+        record = lookup(path.parent, model, manifest.upper(), SHA.upper(), now=self.now)
+        self.assertEqual(record['features'], ['streaming', 'function_tools'])
+        self.assertEqual(len(record['protocols']), 3)
+        for field in ('model_id_sha256', 'ollama_manifest_sha256'):
+            with self.subTest(field=field):
+                path.write_text(json.dumps(dict(data, **{field: 'd' * 64})), encoding='utf-8')
+                with self.assertRaisesRegex(ValueError, 'another model'):
+                    lookup(path.parent, model, manifest, SHA, now=self.now)
+
     def test_partial_and_unverified_fails_closed(self):
         cases = [
             {'qualified':False}, {'source':'operator_configuration'},
             {'gateway_commit':'c'*40}, {'schema_version':1},
+            {'schema_version':3.0}, {'gateway_commit':None},
             {'model_id_sha256':'invalid'}, {'scope':'other'},
             {'protocol_selection':'chat'}, {'stream_requested':False},
             {'tool_replay_requested':False}, {'results':[]},
@@ -71,6 +89,14 @@ class ReleaseGateTests(unittest.TestCase):
             with self.subTest(change=change):
                 self.assertRaises(ValueError, self.run_case,
                     dict(valid_report(), **change))
+
+    def test_protocol_must_be_a_string(self):
+        for value in (None, [], {}):
+            with self.subTest(value=value):
+                data = valid_report()
+                data['results'][0]['protocol'] = value
+                with self.assertRaisesRegex(ValueError, 'Unknown protocol'):
+                    self.run_case(data)
 
     def test_duplicate_protocol_and_failed_stream(self):
         data=valid_report()

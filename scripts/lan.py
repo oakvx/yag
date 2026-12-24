@@ -78,6 +78,12 @@ def compose_command(config, *arguments):
                "-f", str(ROOT / "compose.lan.yaml")]
     if managed(config):
         command.extend(["-f", str(ROOT / "compose.lan.ollama.yaml")])
+    if config.get("YAG_VAULT_DIR"):
+        if not Path(config["YAG_VAULT_DIR"]).is_absolute():
+            raise SetupError("YAG_VAULT_DIR requires an absolute private directory")
+        if any(config.get(f"YAG_POOL_KEY_{i}") for i in range(1, 9)):
+            raise SetupError("Remove plaintext pool aliases before enabling the Docker vault")
+        command.extend(["-f", str(ROOT / "compose.lan.vault.yaml")])
     return command + list(arguments)
 
 
@@ -293,6 +299,8 @@ def main(argv=None):
             export_ca(config)
             return 0
         if args.action == "provider-key":
+            if config.get("YAG_VAULT_DIR"):
+                raise SetupError("Manage encrypted provider aliases with scripts/provider_vault.py")
             provider_key(ENV_PATH, args.operation, args.alias)
             return 0
         if args.action == "providers":

@@ -1,10 +1,7 @@
-# Native Host BYOK vault (POSIX, encrypted at rest)
+# Provider alias vault for native and Docker LAN Hosts
 
-This workflow uses the audited external **age CLI** for encrypted private
-provider aliases, not a home-grown cipher. It is an opt-in alternative to
-plaintext \`.env.lan\` **for the native YAG Host executable only**. It does
-not secure Docker Compose environment persistence or an already running
-process's memory. No browser key storage or network administration endpoint.
+The optional vault uses age to store up to eight provider aliases. The native
+launcher and Linux Docker vault image decrypt them when starting YAG.
 
 ## Initialize a private operator folder
 
@@ -62,6 +59,28 @@ private provider configuration. Configure scoped dedicated HTTPS models,
 and do not route paid providers through unrestricted static routes.
 Changing the vault requires a Host restart to apply new keys.
 
+## Docker LAN Host on Linux
+
+Use a dedicated directory outside the checkout containing only `identity.txt`
+and `providers.age`. Initialize it with the commands above. On a standard
+rootful Linux Docker engine, run vault management and offline preflight as the
+service account with UID 10001. In a user namespace the host ownership must
+map to container UID 10001. The directory needs mode 0700 and both files 0600.
+Store a separate secured recovery copy of the identity and ciphertext.
+
+Set `YAG_VAULT_DIR=/absolute/private/directory` in `.env.lan` and remove
+plaintext values for all eight pool aliases. Use `python3 scripts/lan.py up`
+to build and start the vault image. The manager selects the read-only mount
+and an image containing age and the Python launcher. Only the YAG service
+mounts this folder. Every pool alias in Docker's configured environment is
+empty. The entrypoint loads aliases into the Host process environment. The
+identity file and access to the Docker daemon both require protection.
+
+After updating a vault entry, restart the YAG container to reload the vault.
+When migrating existing aliases, rotate previously stored plaintext secrets at
+the provider and review previous engine metadata and backup copies. The
+ordinary LAN backup does not include this external directory.
+
 ## Rotate or retire an alias
 
 \`\`\`sh
@@ -91,11 +110,7 @@ provider secrets in their provider dashboard.
   some Linux configurations) can inspect environment or process memory.
   Use a dedicated, locked-down service account, protected backups and
   full-disk encryption for additional defense.
-- **Do not use \`provider_vault.py exec\` to launch Docker/Compose.** Docker
-  environment entries can be inspected through container metadata and may
-  persist in engine state on disk. \`YAG_POOL_KEY_n\` in \`.env.lan\` remains
-  plaintext in the current Compose deployment. Use an external secret
-  manager or a properly designed secret mount/decryption mechanism there.
+- Run the launcher inside the opt-in vault image. Starting Docker with a decrypted shell environment can persist plaintext in engine metadata. The default LAN image still reads its aliases from the configured environment.
 - This does not encrypt model prompts, gateway/client API keys or the
   runtime-managed provider registry. It is **not** the final full native
   and containerized live credential vault from production issue #48.

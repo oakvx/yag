@@ -33,11 +33,14 @@ def evaluate(path, expected_commit, now=None, max_age_days=30, require_gpu=True,
         data = json.loads(file.read_text('utf-8'))
     except (UnicodeError, json.JSONDecodeError) as exc:
         raise ValueError('Invalid qualification JSON') from exc
-    if not isinstance(data, dict) or data.get('schema_version') not in (2, 3):
+    if not isinstance(data, dict) or type(data.get('schema_version')) is not int:
+        raise ValueError('Unsupported or obsolete qualification evidence schema')
+    if data['schema_version'] not in (2, 3):
         raise ValueError('Unsupported or obsolete qualification evidence schema')
     if data.get('source') != 'real_upstream_gateway_probe':
         raise ValueError('Not a real-upstream qualification report')
-    if data.get('gateway_commit', '').lower() != expected_commit.lower():
+    commit = data.get('gateway_commit')
+    if not isinstance(commit, str) or commit.lower() != expected_commit.lower():
         raise ValueError('Qualification was not generated for this exact commit')
     if not isinstance(data.get('model_id_sha256'), str) or not SHA64.fullmatch(data['model_id_sha256']):
         raise ValueError('Missing model identifier fingerprint')
@@ -54,11 +57,12 @@ def evaluate(path, expected_commit, now=None, max_age_days=30, require_gpu=True,
         raise ValueError('Expected exactly three protocol results')
     seen = set()
     for item in results:
-        if not isinstance(item, dict) or item.get('protocol') not in PROTOCOLS:
+        protocol = item.get('protocol') if isinstance(item, dict) else None
+        if not isinstance(protocol, str) or protocol not in PROTOCOLS:
             raise ValueError('Unknown protocol in qualification results')
-        if item['protocol'] in seen:
+        if protocol in seen:
             raise ValueError('Duplicate protocol result')
-        seen.add(item['protocol'])
+        seen.add(protocol)
         if item.get('text_and_tool_replay') != 'passed' or item.get('stream') != 'passed':
             raise ValueError('A protocol or streaming qualification failed')
     if seen != PROTOCOLS:
